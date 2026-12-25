@@ -44,37 +44,47 @@ def pop_recent_drops() -> list[dict]:
         return items
 
 
+def get_mock_store_url(base_url: Optional[str] = None) -> Optional[str]:
+    """Lấy URL MockStore (ưu tiên tham số -> MOCK_STORE_URL -> mặc định local :5001)."""
+    if base_url and base_url.strip():
+        return base_url.strip().rstrip("/")
+    env_url = os.getenv("MOCK_STORE_URL", "").strip().rstrip("/")
+    if env_url:
+        return env_url
+    if os.getenv("VERCEL"):
+        return None
+    return DEFAULT_MOCK_STORE_URL
+
+
 def sync_mock_changes(
-    base_url: str = DEFAULT_MOCK_STORE_URL,
+    base_url: Optional[str] = None,
     mail_config: Optional[dict] = None,
     timeout: int = 4,
 ) -> dict:
     """
-    Đồng bộ các thay đổi giá từ MockStore (:5001/api/products/changes).
+    Đồng bộ các thay đổi giá từ MockStore (local :5001 hoặc MOCK_STORE_URL từ xa).
     Tự động cập nhật Product, ghi PriceHistory và kích hoạt evaluate_alerts_for_product() gửi Gmail.
     """
     global _last_sync_iso
+    target_url = get_mock_store_url(base_url)
+    if not target_url:
+        return {"reachable": False, "updated": 0, "drops": []}
+
     with _sync_lock:
-        if os.getenv("VERCEL"):
-            from mock_store.app import catalog as mock_catalog
+        params = {"since": _last_sync_iso} if _last_sync_iso else {}
+        try:
+            resp = requests.get(
+                f"{target_url}/api/products/changes",
+                params=params,
+                timeout=timeout,
+            )
+            resp.raise_for_status()
+            payload = resp.json()
+        except requests.RequestException:
+            return {"reachable": False, "updated": 0, "drops": []}
 
-            server_time = datetime.now(timezone.utc).isoformat()
-            items = [p.to_dict() for p in mock_catalog.get_changes(since_iso=_last_sync_iso)]
-        else:
-            params = {"since": _last_sync_iso} if _last_sync_iso else {}
-            try:
-                resp = requests.get(
-                    f"{base_url.rstrip('/')}/api/products/changes",
-                    params=params,
-                    timeout=timeout,
-                )
-                resp.raise_for_status()
-                payload = resp.json()
-            except requests.RequestException:
-                return {"reachable": False, "updated": 0, "drops": []}
-
-            server_time = payload.get("server_time")
-            items = payload.get("items", [])
+        server_time = payload.get("server_time")
+        items = payload.get("items", [])
         now = datetime.now(timezone.utc)
         drops_found: list[dict] = []
         updated_count = 0
@@ -192,27 +202,24 @@ def sync_mock_changes(
 
 
 def sync_initial_catalog(
-    base_url: str = DEFAULT_MOCK_STORE_URL,
+    base_url: Optional[str] = None,
     per_page: int = 1000,
-    timeout: int = 10,
+    timeout: int = 15,
 ) -> tuple[int, Optional[str]]:
-    """Nhập nhanh toàn bộ danh mục 1.000 SP từ MockStore (:5001 hoặc in-process trên Vercel) vào CSDL chính."""
-    if os.getenv("VERCEL"):
-        from mock_store.app import catalog as mock_catalog
-
-        products, _ = mock_catalog.list_products(page=1, per_page=per_page)
-        items = [p.to_dict() for p in products]
-    else:
-        try:
-            resp = requests.get(
-                f"{base_url.rstrip('/')}/api/products",
-                params={"page": 1, "per_page": per_page},
-                timeout=timeout,
-            )
-            resp.raise_for_status()
-            items = resp.json().get("items", [])
-        except requests.RequestException as exc:
-            return 0, f"Không kết nối được MockStore (:5001): {exc}"
+    """Nhập nhanh toàn bộ danh mục 1.000 SP từ MockStore (local :5001 hoặc MOCK_STORE_URL) vào CSDL chính."""
+    target_url = get_mock_store_url(base_url)
+    if not target_url:
+        return 0, "Chưa cấu hình biến môi trường MOCK_STORE_URL trên Vercel."
+    try:
+        resp = requests.get(
+            f"{target_url}/api/products",
+            params={"page": 1, "per_page": per_page},
+            timeout=timeout,
+        )
+        resp.raise_for_status()
+        items = resp.json().get("items", [])
+    except requests.RequestException as exc:
+        return 0, f"Không kết nối được MockStore ({target_url}): {exc}"
 
     existing_urls = {row[0] for row in db_session.query(Product.url).all()}
     now = datetime.now(timezone.utc)

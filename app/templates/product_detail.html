@@ -111,7 +111,7 @@
 
   <div class="col-lg-8">
     {% set sale = product.get_sale_info() %}
-    {% set is_mock_product = (':5001/' in product.url) or product.url.startswith('/mock-store/') %}
+    {% set is_mock_product = (product.platform in ['TechZone', 'MegaMart', 'DigiStore', 'SmartBuy', 'VNShop']) or (':5001/' in product.url) or product.url.startswith('/mock-store/') %}
     <div id="saleTrackingCard"
          data-product-id="{{ product.id }}"
          data-is-mock="{{ '1' if is_mock_product else '0' }}"

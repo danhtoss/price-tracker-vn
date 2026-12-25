@@ -254,8 +254,13 @@ def recommend_for_preferences(
     return [item[6] for item in scored[:limit]]
 
 
+MOCK_STORE_PLATFORMS = {"TechZone", "MegaMart", "DigiStore", "SmartBuy", "VNShop"}
+
+
 def is_real_product(product: Product) -> bool:
-    """Phân biệt sản phẩm từ sàn thật với sản phẩm giả lập MockStore (:5001 / /mock-store)."""
+    """Phân biệt sản phẩm từ sàn thật với sản phẩm giả lập MockStore (local :5001 hoặc domain riêng)."""
+    if (product.platform or "") in MOCK_STORE_PLATFORMS:
+        return False
     url = product.url or ""
     return not (url.startswith("http://127.0.0.1:5001") or url.startswith("/mock-store/"))
 

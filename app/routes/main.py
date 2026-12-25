@@ -40,6 +40,7 @@ def inject_preferences_context():
     ]
     if not categories:
         categories = ["Điện thoại", "Laptop", "Tai nghe", "Máy tính bảng", "Đồng hồ thông minh"]
+    import os
     from app.models.notification import Notification
 
     modal_real_platforms = [p for p in platforms if p not in MOCK_STORE_PLATFORMS]
@@ -59,6 +60,7 @@ def inject_preferences_context():
             .filter_by(user_id=g.user.id, is_read=False)
             .count()
         )
+    mock_store_url = os.getenv("MOCK_STORE_URL", "").strip().rstrip("/")
     return {
         "modal_platforms": platforms,
         "modal_real_platforms": modal_real_platforms,
@@ -67,6 +69,7 @@ def inject_preferences_context():
         "user_prefs": session.get("preferences", {}),
         "user_notifications": user_notifications,
         "unread_notification_count": unread_notification_count,
+        "mock_store_url": mock_store_url,
     }
 
 
@@ -137,6 +140,7 @@ def index():
     show_mock = session.get("show_mock", True)
 
     mock_url_filter = or_(
+        Product.platform.in_(MOCK_STORE_PLATFORMS),
         Product.url.like("http://127.0.0.1:5001%"),
         Product.url.like("/mock-store/%"),
     )

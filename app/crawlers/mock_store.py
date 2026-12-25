@@ -1,3 +1,4 @@
+import os
 import re
 from typing import Optional
 from urllib.parse import urlparse
@@ -19,10 +20,14 @@ class MockStoreCrawler(BaseCrawler):
 
     @classmethod
     def can_handle(cls, url: str) -> bool:
-        """Xử lý URL trỏ tới cổng 5001 hoặc đường dẫn nội bộ /mock-store/product/<id>."""
-        if (url or "").startswith("/mock-store/"):
+        """Xử lý URL trỏ tới cổng 5001, đường dẫn /mock-store/, hoặc MOCK_STORE_URL đã cấu hình."""
+        clean_url = (url or "").strip()
+        if clean_url.startswith("/mock-store/"):
             return True
-        parsed = urlparse(url)
+        mock_env = os.getenv("MOCK_STORE_URL", "").strip().rstrip("/")
+        if mock_env and clean_url.startswith(mock_env):
+            return True
+        parsed = urlparse(clean_url)
         host = (parsed.hostname or "").lower()
         return host in cls.DOMAINS and parsed.port == 5001
 

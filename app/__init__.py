@@ -78,7 +78,10 @@ def _ensure_vercel_seed() -> None:
             )
         )
     db_session.commit()
-    sync_initial_catalog()
+    import os
+
+    if os.getenv("MOCK_STORE_URL", "").strip():
+        sync_initial_catalog()
     db_session.remove()
 
 

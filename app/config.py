@@ -34,6 +34,9 @@ class Config:
             _raw_db = f"sqlite:///{(BASE_DIR / _db_rel).as_posix()}"
     SQLALCHEMY_DATABASE_URI = _raw_db
 
+    # URL tới website MockStore độc lập (trống khi chưa gắn trên Vercel)
+    MOCK_STORE_URL = os.getenv("MOCK_STORE_URL", "").strip().rstrip("/")
+
     # Chu kỳ cập nhật giá tự động (1 - 6 giờ)
     CRAWL_INTERVAL_HOURS = max(1, min(6, int(os.getenv("CRAWL_INTERVAL_HOURS", "3"))))
 

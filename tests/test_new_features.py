@@ -519,31 +519,35 @@ def test_mock_store_random_bulk_flash_sale():
         assert "Đang Sale (0)" in restore_resp.get_data(as_text=True)
 
 
-def test_vercel_unified_wsgi_and_inprocess_sync(client, monkeypatch):
-    from werkzeug.middleware.dispatcher import DispatcherMiddleware
-    from werkzeug.test import Client
-    from werkzeug.wrappers import Response
-    from app.services import mock_sync_service
-    from mock_store.app import app as mock_store_app, catalog as mock_catalog
+def test_standalone_mock_store_and_remote_mock_url(client, monkeypatch):
+    from app.services.recommendation_service import is_real_product
+    from mock_store.app import app as mock_store_app
 
-    monkeypatch.setenv("VERCEL", "1")
-    mock_catalog.restore_all_discounts()
+    # 1. MockStore standalone tự trả URL tuyệt đối theo domain đang chạy
+    with mock_store_app.test_client() as mc:
+        item = mc.get("/api/products/1").get_json()
+        assert item["id"] == 1
+        assert item["url"].startswith("http")
+        assert "/product/1" in item["url"]
+        assert "/svg/1.svg" in item["image_url"]
 
-    # Kiểm tra DispatcherMiddleware phục vụ cả / và /mock-store/* trong cùng 1 app
-    combined = DispatcherMiddleware(client.application.wsgi_app, {"/mock-store": mock_store_app})
-    wc = Client(combined, Response)
-    assert wc.get("/").status_code == 200
-    assert wc.get("/mock-store/").status_code == 200
-    assert wc.get("/mock-store/admin").status_code == 200
-    assert wc.get("/mock-store/svg/1.svg").status_code == 200
+    # 2. MockStoreCrawler nhận diện URL từ biến môi trường MOCK_STORE_URL
+    monkeypatch.setenv("MOCK_STORE_URL", "https://mock-store-vn.vercel.app")
+    assert MockStoreCrawler.can_handle("https://mock-store-vn.vercel.app/product/42")
+    assert not MockStoreCrawler.can_handle("https://tiki.vn/iphone-p123.html")
 
-    # Kiểm tra đồng bộ in-process không cần gọi HTTP tới :5001
-    added, err = mock_sync_service.sync_initial_catalog(per_page=5)
-    assert err is None and added == 5
-
-    mock_sync_service._last_sync_iso = None
-    sale_p = mock_catalog.apply_discount(1, discount_percent=20, sale_quantity=10, duration_minutes=15)
-    assert sale_p is not None
-    res = mock_sync_service.sync_mock_changes()
-    assert res["reachable"] is True and res["updated"] >= 1
-    mock_catalog.restore_all_discounts()
+    # 3. is_real_product nhận diện đúng SP MockStore theo platform trên mọi domain
+    remote_mock = Product(
+        url="https://mock-store-vn.vercel.app/product/1",
+        name="Apple Pro Max 128GB",
+        platform="TechZone",
+        current_price=17000000.0,
+    )
+    real_prod = Product(
+        url="https://tiki.vn/iphone-16-p999.html",
+        name="Apple iPhone 16",
+        platform="Tiki",
+        current_price=21000000.0,
+    )
+    assert is_real_product(remote_mock) is False
+    assert is_real_product(real_prod) is True
