@@ -33,8 +33,8 @@
       <a href="{{ url_for('admin_panel') }}" class="btn btn-warning btn-sm fw-semibold">
         <i class="bi bi-sliders me-1"></i>Quản trị giảm giá
       </a>
-      <a href="http://127.0.0.1:5000" target="_blank" class="btn btn-outline-light btn-sm">
-        <i class="bi bi-graph-down-arrow me-1"></i>PriceTracker (:5000)
+      <a href="{{ main_app_url }}" {% if not is_vercel %}target="_blank"{% endif %} class="btn btn-outline-light btn-sm">
+        <i class="bi bi-graph-down-arrow me-1"></i>PriceTracker{% if not is_vercel %} (:5000){% endif %}
       </a>
     </div>
   </div>

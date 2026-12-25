@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+import os
 from threading import Lock
 from typing import Optional
 import requests
@@ -54,20 +55,26 @@ def sync_mock_changes(
     """
     global _last_sync_iso
     with _sync_lock:
-        params = {"since": _last_sync_iso} if _last_sync_iso else {}
-        try:
-            resp = requests.get(
-                f"{base_url.rstrip('/')}/api/products/changes",
-                params=params,
-                timeout=timeout,
-            )
-            resp.raise_for_status()
-            payload = resp.json()
-        except requests.RequestException:
-            return {"reachable": False, "updated": 0, "drops": []}
+        if os.getenv("VERCEL"):
+            from mock_store.app import catalog as mock_catalog
 
-        server_time = payload.get("server_time")
-        items = payload.get("items", [])
+            server_time = datetime.now(timezone.utc).isoformat()
+            items = [p.to_dict() for p in mock_catalog.get_changes(since_iso=_last_sync_iso)]
+        else:
+            params = {"since": _last_sync_iso} if _last_sync_iso else {}
+            try:
+                resp = requests.get(
+                    f"{base_url.rstrip('/')}/api/products/changes",
+                    params=params,
+                    timeout=timeout,
+                )
+                resp.raise_for_status()
+                payload = resp.json()
+            except requests.RequestException:
+                return {"reachable": False, "updated": 0, "drops": []}
+
+            server_time = payload.get("server_time")
+            items = payload.get("items", [])
         now = datetime.now(timezone.utc)
         drops_found: list[dict] = []
         updated_count = 0
@@ -189,17 +196,23 @@ def sync_initial_catalog(
     per_page: int = 1000,
     timeout: int = 10,
 ) -> tuple[int, Optional[str]]:
-    """Nhập nhanh toàn bộ danh mục 1.000 SP từ MockStore (:5001) vào CSDL chính."""
-    try:
-        resp = requests.get(
-            f"{base_url.rstrip('/')}/api/products",
-            params={"page": 1, "per_page": per_page},
-            timeout=timeout,
-        )
-        resp.raise_for_status()
-        items = resp.json().get("items", [])
-    except requests.RequestException as exc:
-        return 0, f"Không kết nối được MockStore (:5001): {exc}"
+    """Nhập nhanh toàn bộ danh mục 1.000 SP từ MockStore (:5001 hoặc in-process trên Vercel) vào CSDL chính."""
+    if os.getenv("VERCEL"):
+        from mock_store.app import catalog as mock_catalog
+
+        products, _ = mock_catalog.list_products(page=1, per_page=per_page)
+        items = [p.to_dict() for p in products]
+    else:
+        try:
+            resp = requests.get(
+                f"{base_url.rstrip('/')}/api/products",
+                params={"page": 1, "per_page": per_page},
+                timeout=timeout,
+            )
+            resp.raise_for_status()
+            items = resp.json().get("items", [])
+        except requests.RequestException as exc:
+            return 0, f"Không kết nối được MockStore (:5001): {exc}"
 
     existing_urls = {row[0] for row in db_session.query(Product.url).all()}
     now = datetime.now(timezone.utc)

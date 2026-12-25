@@ -517,3 +517,33 @@ def test_mock_store_random_bulk_flash_sale():
         restore_resp = mc.post("/admin/restore-all", follow_redirects=True)
         assert restore_resp.status_code == 200
         assert "Đang Sale (0)" in restore_resp.get_data(as_text=True)
+
+
+def test_vercel_unified_wsgi_and_inprocess_sync(client, monkeypatch):
+    from werkzeug.middleware.dispatcher import DispatcherMiddleware
+    from werkzeug.test import Client
+    from werkzeug.wrappers import Response
+    from app.services import mock_sync_service
+    from mock_store.app import app as mock_store_app, catalog as mock_catalog
+
+    monkeypatch.setenv("VERCEL", "1")
+    mock_catalog.restore_all_discounts()
+
+    # Kiểm tra DispatcherMiddleware phục vụ cả / và /mock-store/* trong cùng 1 app
+    combined = DispatcherMiddleware(client.application.wsgi_app, {"/mock-store": mock_store_app})
+    wc = Client(combined, Response)
+    assert wc.get("/").status_code == 200
+    assert wc.get("/mock-store/").status_code == 200
+    assert wc.get("/mock-store/admin").status_code == 200
+    assert wc.get("/mock-store/svg/1.svg").status_code == 200
+
+    # Kiểm tra đồng bộ in-process không cần gọi HTTP tới :5001
+    added, err = mock_sync_service.sync_initial_catalog(per_page=5)
+    assert err is None and added == 5
+
+    mock_sync_service._last_sync_iso = None
+    sale_p = mock_catalog.apply_discount(1, discount_percent=20, sale_quantity=10, duration_minutes=15)
+    assert sale_p is not None
+    res = mock_sync_service.sync_mock_changes()
+    assert res["reachable"] is True and res["updated"] >= 1
+    mock_catalog.restore_all_discounts()

@@ -27,6 +27,11 @@
           <a class="nav-link text-nowrap py-1" href="{{ url_for('main.list_alerts') }}"><i class="bi bi-bookmark-heart me-1"></i>Sản phẩm quan tâm</a>
         </li>
         {% endif %}
+        {% if config.get('IS_VERCEL') %}
+        <li class="nav-item">
+          <a class="nav-link text-nowrap py-1" href="/mock-store/admin"><i class="bi bi-shop me-1"></i>MockStore</a>
+        </li>
+        {% endif %}
       </ul>
       <ul class="navbar-nav flex-row flex-wrap align-items-center gap-2 ms-auto">
         <li class="nav-item">

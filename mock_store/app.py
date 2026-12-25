@@ -2,6 +2,7 @@ from datetime import datetime, timezone
 from html import escape
 import json
 import math
+import os
 from pathlib import Path
 import sys
 
@@ -15,7 +16,15 @@ from app.utils.datetime_utils import format_vn_datetime  # noqa: E402
 from mock_store.catalog import CATEGORIES, STORES, MockCatalog  # noqa: E402
 
 app = Flask(__name__, template_folder="templates")
-catalog = MockCatalog(base_url="http://127.0.0.1:5001")
+IS_VERCEL = bool(os.getenv("VERCEL"))
+MOCK_BASE_URL = "/mock-store" if IS_VERCEL else "http://127.0.0.1:5001"
+MAIN_APP_URL = "/" if IS_VERCEL else "http://127.0.0.1:5000"
+catalog = MockCatalog(base_url=MOCK_BASE_URL)
+
+
+@app.context_processor
+def inject_mock_urls():
+    return {"main_app_url": MAIN_APP_URL, "is_vercel": IS_VERCEL}
 
 _CATEGORY_COLORS = {
     "Điện thoại": ("#0d6efd", "#e7f1ff"),

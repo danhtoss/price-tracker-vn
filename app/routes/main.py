@@ -1,6 +1,6 @@
 import math
 from flask import Blueprint, current_app, flash, g, redirect, render_template, request, session, url_for
-from sqlalchemy import case
+from sqlalchemy import case, or_
 
 from app.models import db_session
 from app.models.alert import Alert
@@ -136,15 +136,19 @@ def index():
     sort_by = request.args.get("sort", "newest").strip()
     show_mock = session.get("show_mock", True)
 
+    mock_url_filter = or_(
+        Product.url.like("http://127.0.0.1:5001%"),
+        Product.url.like("/mock-store/%"),
+    )
     query = db_session.query(Product)
     if not show_mock:
-        query = query.filter(~Product.url.like("http://127.0.0.1:5001%"))
+        query = query.filter(~mock_url_filter)
     if selected_platforms:
         query = query.filter(Product.platform.in_(selected_platforms))
     if selected_categories:
         query = query.filter(Product.category.in_(selected_categories))
 
-    real_first_expr = case((Product.url.like("http://127.0.0.1:5001%"), 1), else_=0)
+    real_first_expr = case((mock_url_filter, 1), else_=0)
     if sort_by == "price_asc":
         order_cols = (real_first_expr.asc(), Product.current_price.asc())
     elif sort_by == "price_desc":
@@ -201,7 +205,7 @@ def index():
 
     platform_query = db_session.query(Product.platform).distinct()
     if not show_mock:
-        platform_query = platform_query.filter(~Product.url.like("http://127.0.0.1:5001%"))
+        platform_query = platform_query.filter(~mock_url_filter)
     platforms = [row[0] for row in platform_query.order_by(Product.platform).all() if row[0]]
     real_platforms = [p for p in platforms if p not in MOCK_STORE_PLATFORMS]
     mock_platforms = [p for p in platforms if p in MOCK_STORE_PLATFORMS]

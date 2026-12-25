@@ -255,8 +255,9 @@ def recommend_for_preferences(
 
 
 def is_real_product(product: Product) -> bool:
-    """Phân biệt sản phẩm từ sàn thật với sản phẩm giả lập MockStore (:5001)."""
-    return not (product.url or "").startswith("http://127.0.0.1:5001")
+    """Phân biệt sản phẩm từ sàn thật với sản phẩm giả lập MockStore (:5001 / /mock-store)."""
+    url = product.url or ""
+    return not (url.startswith("http://127.0.0.1:5001") or url.startswith("/mock-store/"))
 
 
 def build_price_comparison(products: list[Product]) -> list[dict]:

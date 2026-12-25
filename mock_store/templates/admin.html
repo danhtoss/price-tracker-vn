@@ -28,8 +28,8 @@
       <a href="{{ url_for('store_home') }}" class="btn btn-outline-light btn-sm">
         <i class="bi bi-shop me-1"></i>Xem cửa hàng
       </a>
-      <a href="http://127.0.0.1:5000" target="_blank" class="btn btn-success btn-sm fw-semibold">
-        <i class="bi bi-graph-down-arrow me-1"></i>Mở PriceTracker (:5000)
+      <a href="{{ main_app_url }}" {% if not is_vercel %}target="_blank"{% endif %} class="btn btn-success btn-sm fw-semibold">
+        <i class="bi bi-graph-down-arrow me-1"></i>Mở PriceTracker{% if not is_vercel %} (:5000){% endif %}
       </a>
     </div>
   </div>

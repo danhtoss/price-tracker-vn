@@ -1,5 +1,6 @@
 import os
 from pathlib import Path
+import tempfile
 from dotenv import load_dotenv
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -9,17 +10,25 @@ load_dotenv(BASE_DIR / ".env")
 class Config:
     """Cấu hình mặc định cho ứng dụng."""
 
+    IS_VERCEL = bool(os.getenv("VERCEL"))
     SECRET_KEY = os.getenv("SECRET_KEY", "dev-secret-key-btl-python-2026")
-    DEBUG = os.getenv("FLASK_DEBUG", "True").lower() in ("true", "1", "yes")
+    _default_debug = "False" if IS_VERCEL else "True"
+    DEBUG = os.getenv("FLASK_DEBUG", _default_debug).lower() in ("true", "1", "yes")
     PORT = int(os.getenv("PORT", "5000"))
 
     DATA_DIR = BASE_DIR / "data"
     LOG_DIR = BASE_DIR / "logs"
 
-    # Đảm bảo đường dẫn SQLite luôn trỏ đúng thư mục gốc dự án bất kể thư mục chạy lệnh
-    _default_db = f"sqlite:///{(DATA_DIR / 'price_tracker.db').as_posix()}"
+    # Trên Vercel dùng thư mục tạm (/tmp) khi không cấu hình DB bên ngoài
+    if IS_VERCEL:
+        _default_db = f"sqlite:///{(Path(tempfile.gettempdir()) / 'price_tracker.db').as_posix()}"
+    else:
+        _default_db = f"sqlite:///{(DATA_DIR / 'price_tracker.db').as_posix()}"
+
     _raw_db = os.getenv("DATABASE_URL", _default_db)
-    if _raw_db.startswith("sqlite:///") and _raw_db != "sqlite:///:memory:":
+    if _raw_db.startswith("postgres://"):
+        _raw_db = _raw_db.replace("postgres://", "postgresql://", 1)
+    elif _raw_db.startswith("sqlite:///") and _raw_db != "sqlite:///:memory:":
         _db_rel = _raw_db.replace("sqlite:///", "", 1)
         if not Path(_db_rel).is_absolute():
             _raw_db = f"sqlite:///{(BASE_DIR / _db_rel).as_posix()}"

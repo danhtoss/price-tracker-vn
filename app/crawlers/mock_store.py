@@ -19,7 +19,9 @@ class MockStoreCrawler(BaseCrawler):
 
     @classmethod
     def can_handle(cls, url: str) -> bool:
-        """Chỉ xử lý URL trỏ tới cổng 5001."""
+        """Xử lý URL trỏ tới cổng 5001 hoặc đường dẫn nội bộ /mock-store/product/<id>."""
+        if (url or "").startswith("/mock-store/"):
+            return True
         parsed = urlparse(url)
         host = (parsed.hostname or "").lower()
         return host in cls.DOMAINS and parsed.port == 5001
@@ -30,21 +32,29 @@ class MockStoreCrawler(BaseCrawler):
         return match.group(1) if match else None
 
     def get_price(self, url: str) -> ProductData:
-        parsed = urlparse(url)
-        base = f"{parsed.scheme}://{parsed.netloc}"
         product_id = self.extract_product_id(url)
         if not product_id:
             raise ParseProductError("URL MockStore không hợp lệ (thiếu /product/<id>).")
 
-        api_url = f"{base}/api/products/{product_id}"
-        try:
-            resp = self.session.get(api_url, timeout=self.timeout)
-            if resp.status_code == 404:
+        if (url or "").startswith("/mock-store/"):
+            from mock_store.app import catalog as mock_catalog
+
+            prod = mock_catalog.get(int(product_id))
+            if not prod:
                 raise ParseProductError(f"Không tìm thấy sản phẩm #{product_id} trên MockStore.")
-            resp.raise_for_status()
-            item = resp.json()
-        except requests.RequestException as exc:
-            raise NetworkOrBlockedError(f"Không thể kết nối MockStore (:5001): {exc}") from exc
+            item = prod.to_dict()
+        else:
+            parsed = urlparse(url)
+            base = f"{parsed.scheme}://{parsed.netloc}"
+            api_url = f"{base}/api/products/{product_id}"
+            try:
+                resp = self.session.get(api_url, timeout=self.timeout)
+                if resp.status_code == 404:
+                    raise ParseProductError(f"Không tìm thấy sản phẩm #{product_id} trên MockStore.")
+                resp.raise_for_status()
+                item = resp.json()
+            except requests.RequestException as exc:
+                raise NetworkOrBlockedError(f"Không thể kết nối MockStore (:5001): {exc}") from exc
 
         return ProductData(
             name=item["name"],
