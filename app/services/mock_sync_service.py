@@ -1,0 +1,243 @@
+from datetime import datetime, timezone
+from threading import Lock
+from typing import Optional
+import requests
+
+from app.models import db_session
+from app.models.price_history import PriceHistory
+from app.models.product import Product
+from app.services.alert_service import evaluate_alerts_for_product
+from app.utils.datetime_utils import format_vn_datetime
+from app.utils.logger import get_logger
+
+logger = get_logger(__name__)
+
+DEFAULT_MOCK_STORE_URL = "http://127.0.0.1:5001"
+_sync_lock = Lock()
+_last_sync_iso: Optional[str] = None
+_recent_drops: list[dict] = []
+
+
+def _parse_iso_dt(value: Optional[str]) -> Optional[datetime]:
+    """Chuyển chuỗi ISO thành UTC datetime (tz-aware)."""
+    if not value:
+        return None
+    try:
+        dt = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        return dt if dt.tzinfo is not None else dt.replace(tzinfo=timezone.utc)
+    except ValueError:
+        return None
+
+
+def _as_utc(dt: Optional[datetime]) -> Optional[datetime]:
+    if dt is None:
+        return None
+    return dt if dt.tzinfo is not None else dt.replace(tzinfo=timezone.utc)
+
+
+def pop_recent_drops() -> list[dict]:
+    """Lấy và xóa hàng đợi các sản phẩm vừa giảm giá để hiển thị Toast trên giao diện."""
+    with _sync_lock:
+        items = list(_recent_drops)
+        _recent_drops.clear()
+        return items
+
+
+def sync_mock_changes(
+    base_url: str = DEFAULT_MOCK_STORE_URL,
+    mail_config: Optional[dict] = None,
+    timeout: int = 4,
+) -> dict:
+    """
+    Đồng bộ các thay đổi giá từ MockStore (:5001/api/products/changes).
+    Tự động cập nhật Product, ghi PriceHistory và kích hoạt evaluate_alerts_for_product() gửi Gmail.
+    """
+    global _last_sync_iso
+    with _sync_lock:
+        params = {"since": _last_sync_iso} if _last_sync_iso else {}
+        try:
+            resp = requests.get(
+                f"{base_url.rstrip('/')}/api/products/changes",
+                params=params,
+                timeout=timeout,
+            )
+            resp.raise_for_status()
+            payload = resp.json()
+        except requests.RequestException:
+            return {"reachable": False, "updated": 0, "drops": []}
+
+        server_time = payload.get("server_time")
+        items = payload.get("items", [])
+        now = datetime.now(timezone.utc)
+        drops_found: list[dict] = []
+        updated_count = 0
+
+        for item in items:
+            url = item.get("url")
+            new_price = float(item.get("current_price", 0))
+            if not url or new_price <= 0:
+                continue
+
+            sale_qty = item.get("sale_quantity")
+            sale_sold = int(item.get("sale_sold", 0)) if sale_qty is not None else None
+            sale_start = _parse_iso_dt(item.get("sale_start_at"))
+            sale_end = _parse_iso_dt(item.get("sale_end_at"))
+
+            product = db_session.query(Product).filter_by(url=url).first()
+            if not product:
+                orig_price = float(item.get("original_price", new_price))
+                product = Product(
+                    url=url,
+                    name=item["name"],
+                    image_url=item.get("image_url"),
+                    platform=item.get("platform", "MockStore"),
+                    category=item.get("category"),
+                    brand=item.get("brand"),
+                    current_price=orig_price,
+                    created_at=now,
+                    updated_at=now,
+                )
+                db_session.add(product)
+                db_session.flush()
+                if orig_price > new_price:
+                    db_session.add(
+                        PriceHistory(
+                            product_id=product.id,
+                            price=orig_price,
+                            recorded_at=now,
+                            note="Giá gốc MockStore (:5001)",
+                        )
+                    )
+
+            old_price = product.current_price
+            price_changed = abs(old_price - new_price) >= 1
+            sale_changed = (
+                product.sale_quantity != sale_qty
+                or product.sale_sold != sale_sold
+                or _as_utc(product.sale_start_at) != sale_start
+                or _as_utc(product.sale_end_at) != sale_end
+            )
+            if not price_changed and not sale_changed:
+                continue
+
+            product.sale_quantity = sale_qty
+            product.sale_sold = sale_sold
+            product.sale_start_at = sale_start
+            product.sale_end_at = sale_end
+            product.updated_at = now
+
+            if not price_changed:
+                db_session.commit()
+                updated_count += 1
+                continue
+
+            product.current_price = new_price
+            if new_price < old_price:
+                parts = []
+                if sale_qty is not None:
+                    parts.append(f"SL: {sale_qty} suất")
+                if sale_end is not None:
+                    parts.append(f"đến {format_vn_datetime(sale_end, '%H:%M %d/%m')}")
+                detail = f" — {', '.join(parts)}" if parts else ""
+                note = f"Flash Sale MockStore (:5001){detail}"
+            else:
+                note = "Khôi phục giá MockStore"
+
+            db_session.add(
+                PriceHistory(
+                    product_id=product.id,
+                    price=new_price,
+                    recorded_at=now,
+                    note=note,
+                )
+            )
+            db_session.commit()
+            updated_count += 1
+
+            if new_price < old_price:
+                evaluate_alerts_for_product(product, mail_config=mail_config)
+                sale_remaining = (
+                    max(0, int(sale_qty) - int(sale_sold or 0))
+                    if sale_qty is not None
+                    else None
+                )
+                drop_info = {
+                    "product_id": product.id,
+                    "name": product.name,
+                    "platform": product.platform,
+                    "old_price": old_price,
+                    "new_price": new_price,
+                    "sale_quantity": sale_qty,
+                    "sale_sold": sale_sold,
+                    "sale_remaining": sale_remaining,
+                    "sale_end_at": sale_end.isoformat() if sale_end else None,
+                }
+                drops_found.append(drop_info)
+                _recent_drops.append(drop_info)
+
+        if server_time:
+            _last_sync_iso = server_time
+
+        if updated_count:
+            logger.info("Đồng bộ MockStore (:5001): cập nhật %s SP, %s SP giảm giá.", updated_count, len(drops_found))
+
+        return {"reachable": True, "updated": updated_count, "drops": drops_found}
+
+
+def sync_initial_catalog(
+    base_url: str = DEFAULT_MOCK_STORE_URL,
+    per_page: int = 1000,
+    timeout: int = 10,
+) -> tuple[int, Optional[str]]:
+    """Nhập nhanh toàn bộ danh mục 1.000 SP từ MockStore (:5001) vào CSDL chính."""
+    try:
+        resp = requests.get(
+            f"{base_url.rstrip('/')}/api/products",
+            params={"page": 1, "per_page": per_page},
+            timeout=timeout,
+        )
+        resp.raise_for_status()
+        items = resp.json().get("items", [])
+    except requests.RequestException as exc:
+        return 0, f"Không kết nối được MockStore (:5001): {exc}"
+
+    existing_urls = {row[0] for row in db_session.query(Product.url).all()}
+    now = datetime.now(timezone.utc)
+    added = 0
+    for item in items:
+        url = item.get("url")
+        if not url or url in existing_urls:
+            continue
+        price = float(item["current_price"])
+        sale_qty = item.get("sale_quantity")
+        product = Product(
+            url=url,
+            name=item["name"],
+            image_url=item.get("image_url"),
+            platform=item.get("platform", "MockStore"),
+            category=item.get("category"),
+            brand=item.get("brand"),
+            current_price=price,
+            sale_quantity=sale_qty,
+            sale_sold=int(item.get("sale_sold", 0)) if sale_qty is not None else None,
+            sale_start_at=_parse_iso_dt(item.get("sale_start_at")),
+            sale_end_at=_parse_iso_dt(item.get("sale_end_at")),
+            created_at=now,
+            updated_at=now,
+        )
+        db_session.add(product)
+        db_session.flush()
+        db_session.add(
+            PriceHistory(
+                product_id=product.id,
+                price=price,
+                recorded_at=now,
+                note="Đồng bộ từ MockStore (:5001)",
+            )
+        )
+        existing_urls.add(url)
+        added += 1
+
+    db_session.commit()
+    logger.info("Đã đồng bộ %s sản phẩm mới từ MockStore (:5001).", added)
+    return added, None

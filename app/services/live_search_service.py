@@ -1,0 +1,282 @@
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from datetime import datetime, timezone
+import re
+import time
+import requests
+from bs4 import BeautifulSoup
+
+from app.crawlers import CrawlerError, ProductData, get_price
+from app.models import db_session
+from app.models.price_history import PriceHistory
+from app.models.product import Product
+from app.services.recommendation_service import infer_category_and_brand
+from app.utils.logger import get_logger
+from app.utils.text_utils import matches_vi_query, normalize_vi
+
+logger = get_logger(__name__)
+
+_HEADERS = {
+    "User-Agent": (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+        "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+    ),
+}
+_CACHE_TTL_SECONDS = 300
+_RECENT_LIVE_QUERIES: dict[str, tuple[float, dict]] = {}
+
+
+def _matches_query_slug(text: str, query_tokens: list[str]) -> bool:
+    norm = normalize_vi(text)
+    if not query_tokens:
+        return True
+    # Yêu cầu khớp toàn bộ token nếu query ngắn (<= 2 từ như "iphone 16"), tránh kéo nhầm iPhone 18
+    if len(query_tokens) <= 2:
+        return all(tok in norm for tok in query_tokens)
+    return any(tok in norm for tok in query_tokens)
+
+
+def _search_tiki(query: str, limit: int = 5) -> list[ProductData]:
+    results: list[ProductData] = []
+    try:
+        resp = requests.get(
+            "https://tiki.vn/api/v2/products",
+            params={"limit": max(limit * 3, 15), "q": query, "sort": "price,asc"},
+            headers=_HEADERS,
+            timeout=6,
+        )
+        if resp.status_code != 200:
+            return results
+        for item in resp.json().get("data", []):
+            name = (item.get("name") or "").strip()
+            price = float(item.get("price") or 0)
+            url_path = item.get("url_path") or ""
+            if not name or price <= 0 or not url_path:
+                continue
+            results.append(
+                ProductData(
+                    name=name,
+                    price=price,
+                    image_url=item.get("thumbnail_url"),
+                    platform="Tiki",
+                    url=f"https://tiki.vn/{url_path.split('?')[0].lstrip('/')}",
+                )
+            )
+    except Exception as exc:
+        logger.debug("Live search Tiki lỗi: %s", exc)
+    results.sort(key=lambda x: x.price)
+    return results[:limit]
+
+
+def _crawl_urls_parallel(urls: list[str], limit: int = 5) -> list[ProductData]:
+    items: list[ProductData] = []
+    if not urls:
+        return items
+    with ThreadPoolExecutor(max_workers=min(12, len(urls))) as pool:
+        futures = {pool.submit(get_price, u): u for u in urls}
+        try:
+            for fut in as_completed(futures, timeout=14):
+                try:
+                    items.append(fut.result())
+                except (CrawlerError, Exception):
+                    continue
+        except TimeoutError:
+            logger.warning("Hết thời gian chờ quét một số URL (%s/%s đã xong).", len(items), len(urls))
+    items.sort(key=lambda x: x.price)
+    return items[:limit]
+
+
+def _search_cellphones(query: str, limit: int = 5) -> list[ProductData]:
+    tokens = [t for t in normalize_vi(query).split() if len(t) >= 2]
+    pool_size = max(limit * 2, 10)
+    urls: list[str] = []
+    try:
+        resp = requests.get(
+            "https://cellphones.com.vn/catalogsearch/result",
+            params={"q": query},
+            headers=_HEADERS,
+            timeout=8,
+        )
+        if resp.status_code != 200:
+            return []
+        soup = BeautifulSoup(resp.text, "lxml")
+        for a in soup.find_all("a", href=True):
+            href = a["href"].split("?")[0]
+            if href.endswith(".html") and href.startswith("/") and href.count("/") == 1:
+                if _matches_query_slug(href + " " + a.get_text(" ", strip=True), tokens):
+                    full = f"https://cellphones.com.vn{href}"
+                    if full not in urls:
+                        urls.append(full)
+                        if len(urls) >= pool_size:
+                            break
+    except Exception as exc:
+        logger.debug("Live search CellphoneS lỗi: %s", exc)
+    return _crawl_urls_parallel(urls, limit=limit)
+
+
+def _search_fptshop(query: str, limit: int = 5) -> list[ProductData]:
+    tokens = [t for t in normalize_vi(query).split() if len(t) >= 2]
+    pool_size = max(limit * 2, 10)
+    urls: list[str] = []
+    pattern = re.compile(
+        r"^/(dien-thoai|may-tinh-xach-tay|laptop|may-tinh-bang|tai-nghe|dong-ho-thong-minh)/[a-z0-9-]+$"
+    )
+    try:
+        resp = requests.get(
+            "https://fptshop.com.vn/tim-kiem",
+            params={"s": query},
+            headers=_HEADERS,
+            timeout=8,
+        )
+        if resp.status_code != 200:
+            return []
+        soup = BeautifulSoup(resp.text, "lxml")
+        for a in soup.find_all("a", href=True):
+            href = a["href"].split("?")[0]
+            if pattern.match(href) and _matches_query_slug(href, tokens):
+                full = f"https://fptshop.com.vn{href}"
+                if full not in urls:
+                    urls.append(full)
+                    if len(urls) >= pool_size:
+                        break
+    except Exception as exc:
+        logger.debug("Live search FPT Shop lỗi: %s", exc)
+    return _crawl_urls_parallel(urls, limit=limit)
+
+
+def _search_tgdd(query: str, limit: int = 5) -> list[ProductData]:
+    tokens = [t for t in normalize_vi(query).split() if len(t) >= 2]
+    pool_size = max(limit * 2, 10)
+    urls: list[str] = []
+    pattern = re.compile(r"^/(dtdd|laptop|may-tinh-bang|tai-nghe|dong-ho-thong-minh)/[a-z0-9-]+$")
+    try:
+        resp = requests.get(
+            "https://www.thegioididong.com/tim-kiem",
+            params={"key": query},
+            headers=_HEADERS,
+            timeout=8,
+        )
+        if resp.status_code != 200:
+            return []
+        soup = BeautifulSoup(resp.text, "lxml")
+        for a in soup.find_all("a", href=True):
+            href = a["href"].split("?")[0]
+            if pattern.match(href) and _matches_query_slug(href, tokens):
+                full = f"https://www.thegioididong.com{href}"
+                if full not in urls:
+                    urls.append(full)
+                    if len(urls) >= pool_size:
+                        break
+    except Exception as exc:
+        logger.debug("Live search TGDĐ lỗi: %s", exc)
+    return _crawl_urls_parallel(urls, limit=limit)
+
+
+def live_search_with_report(
+    query: str, max_per_platform: int = 5, force_refresh: bool = False
+) -> tuple[int, dict]:
+    """
+    Quét trực tiếp sản phẩm thật trên Tiki, CellphoneS, FPT Shop, TGDĐ theo từ khóa,
+    lưu/cập nhật vào CSDL và trả về (số SP lưu, báo cáo từng sàn).
+    """
+    norm_q = normalize_vi(query)
+    if len(norm_q) < 2:
+        return 0, {}
+
+    now_ts = time.time()
+    cached = _RECENT_LIVE_QUERIES.get(norm_q)
+    if not force_refresh and cached and (now_ts - cached[0] < _CACHE_TTL_SECONDS):
+        return 0, {**cached[1], "from_cache": True}
+
+    found_items: list[ProductData] = []
+    platform_searchers = {
+        "Tiki": _search_tiki,
+        "CellphoneS": _search_cellphones,
+        "FPT Shop": _search_fptshop,
+        "Thế Giới Di Động": _search_tgdd,
+    }
+    platform_counts = {name: 0 for name in platform_searchers}
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        futures = {
+            pool.submit(fn, query, max_per_platform): name
+            for name, fn in platform_searchers.items()
+        }
+        try:
+            for fut in as_completed(futures, timeout=15):
+                pname = futures[fut]
+                try:
+                    items = [
+                        it
+                        for it in fut.result()
+                        if matches_vi_query(f"{it.name} {it.url}", query)
+                    ]
+                    platform_counts[pname] = len(items)
+                    found_items.extend(items)
+                except Exception:
+                    continue
+        except TimeoutError:
+            logger.warning("Quét trực tiếp từ khóa '%s' quá 15 giây, trả về kết quả đã thu được.", query)
+
+    report = {"platforms": platform_counts, "total_found": len(found_items), "from_cache": False}
+    _RECENT_LIVE_QUERIES[norm_q] = (now_ts, report)
+
+    if not found_items:
+        return 0, report
+
+    now = datetime.now(timezone.utc)
+    saved_count = 0
+    for data in found_items:
+        cat, brand = infer_category_and_brand(data.name)
+        existing = db_session.query(Product).filter_by(url=data.url).first()
+        if existing:
+            if abs(existing.current_price - data.price) >= 1:
+                existing.current_price = data.price
+                existing.updated_at = now
+                db_session.add(
+                    PriceHistory(
+                        product_id=existing.id,
+                        price=data.price,
+                        recorded_at=now,
+                        note="Quét tìm kiếm trực tiếp",
+                    )
+                )
+            existing.image_url = data.image_url or existing.image_url
+            existing.category = existing.category or data.category or cat
+            existing.brand = existing.brand or data.brand or brand
+        else:
+            p = Product(
+                url=data.url,
+                name=data.name,
+                image_url=data.image_url,
+                platform=data.platform,
+                category=data.category or cat,
+                brand=data.brand or brand,
+                current_price=data.price,
+                created_at=now,
+                updated_at=now,
+            )
+            db_session.add(p)
+            db_session.flush()
+            db_session.add(
+                PriceHistory(
+                    product_id=p.id,
+                    price=data.price,
+                    recorded_at=now,
+                    note="Tìm kiếm trực tiếp từ sàn",
+                )
+            )
+        saved_count += 1
+
+    db_session.commit()
+    logger.info("Live search '%s': đã quét và lưu %s sản phẩm thật.", query, saved_count)
+    return saved_count, report
+
+
+def live_search_and_save(
+    query: str, max_per_platform: int = 5, force_refresh: bool = False
+) -> int:
+    """Hàm rút gọn trả về số sản phẩm thật đã quét và lưu."""
+    saved_count, _ = live_search_with_report(
+        query, max_per_platform=max_per_platform, force_refresh=force_refresh
+    )
+    return saved_count

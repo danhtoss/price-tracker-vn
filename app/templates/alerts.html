@@ -1,0 +1,73 @@
+{% extends "base.html" %}
+{% block title %}Sản phẩm quan tâm &amp; Cảnh báo giảm giá{% endblock %}
+
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+  <div>
+    <h4 class="fw-bold mb-1"><i class="bi bi-bookmark-heart-fill text-danger me-2"></i>Sản phẩm quan tâm &amp; Cảnh báo giảm giá</h4>
+    <p class="small text-muted mb-0">
+      Cảnh báo giảm giá sẽ chỉ gửi về Gmail đã đăng nhập: <strong>{{ g.user.email }}</strong>
+    </p>
+  </div>
+  <span class="badge bg-success-subtle text-success border border-success-subtle px-3 py-2">{{ alerts|length }} sản phẩm</span>
+</div>
+
+{% if alerts %}
+<div class="card shadow-sm border-0">
+  <div class="table-responsive">
+    <table class="table table-hover align-middle mb-0">
+      <thead class="table-light">
+        <tr>
+          <th>Sản phẩm</th>
+          <th>Sàn</th>
+          <th>Giá hiện tại</th>
+          <th>Ngưỡng mục tiêu</th>
+          <th>Trạng thái</th>
+          <th>Thao tác</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for alert in alerts %}
+        <tr>
+          <td>
+            <a href="{{ url_for('main.product_detail', product_id=alert.product_id) }}" class="fw-semibold text-decoration-none">
+              {{ alert.product.name }}
+            </a>
+          </td>
+          <td><span class="badge bg-secondary">{{ alert.product.platform }}</span></td>
+          <td class="text-danger fw-bold">{{ alert.product.current_price|vnd }}</td>
+          <td class="fw-semibold">{{ alert.effective_target_price()|vnd }}</td>
+          <td>
+            {% if not alert.is_active %}
+              <span class="badge bg-secondary">Đang tắt</span>
+            {% elif alert.is_notified %}
+              <span class="badge bg-success">Đã gửi Gmail ({{ alert.last_notified_price|vnd }})</span>
+            {% else %}
+              <span class="badge bg-info text-dark">Đang theo dõi</span>
+            {% endif %}
+          </td>
+          <td>
+            <div class="d-flex gap-1 flex-nowrap">
+              <form method="post" action="{{ url_for('main.toggle_alert', alert_id=alert.id) }}">
+                <button class="btn btn-sm btn-outline-primary text-nowrap" type="submit">
+                  {{ 'Tắt' if alert.is_active else 'Bật' }}
+                </button>
+              </form>
+              <form method="post" action="{{ url_for('main.delete_alert', alert_id=alert.id) }}"
+                    onsubmit="return confirm('Xóa sản phẩm này khỏi danh sách quan tâm?');">
+                <button class="btn btn-sm btn-outline-danger text-nowrap" type="submit">Xóa</button>
+              </form>
+            </div>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% else %}
+<div class="alert alert-info">
+  Bạn chưa có sản phẩm quan tâm nào. Hãy chọn một sản phẩm trên trang chủ để đặt ngưỡng cảnh báo giảm giá.
+</div>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,382 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>{% block title %}Theo Dõi Giá Sản Phẩm{% endblock %}</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Nunito+Sans:wght@400;600;700&family=Rubik:wght@500;600;700&display=swap" rel="stylesheet">
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
+  <link href="{{ url_for('static', filename='css/style.css') }}" rel="stylesheet">
+</head>
+<body class="d-flex flex-column min-vh-100">
+  <nav class="navbar navbar-expand navbar-dark navbar-pricetracker shadow-sm sticky-top">
+    <div class="container flex-wrap gap-2">
+      <a class="navbar-brand fw-bold text-nowrap me-2" href="{{ url_for('main.index') }}">
+        <i class="bi bi-graph-down-arrow me-2"></i>PriceTracker VN
+      </a>
+      <ul class="navbar-nav flex-row align-items-center gap-2 me-auto">
+        <li class="nav-item">
+          <a class="nav-link text-nowrap py-1" href="{{ url_for('main.index') }}"><i class="bi bi-house-door me-1"></i>Trang chủ</a>
+        </li>
+        {% if g.user %}
+        <li class="nav-item">
+          <a class="nav-link text-nowrap py-1" href="{{ url_for('main.list_alerts') }}"><i class="bi bi-bookmark-heart me-1"></i>Sản phẩm quan tâm</a>
+        </li>
+        {% endif %}
+      </ul>
+      <ul class="navbar-nav flex-row flex-wrap align-items-center gap-2 ms-auto">
+        <li class="nav-item">
+          <button type="button" class="btn btn-outline-light btn-sm text-nowrap" data-bs-toggle="modal" data-bs-target="#preferencesModal">
+            <i class="bi bi-sliders me-1"></i>Đổi sở thích
+          </button>
+        </li>
+        {% if g.user %}
+        <li class="nav-item dropdown">
+          <button type="button" id="notifBellBtn"
+                  class="btn btn-outline-light btn-sm position-relative"
+                  data-bs-toggle="dropdown" data-bs-auto-close="outside" aria-expanded="false"
+                  title="Thông báo giảm giá sản phẩm quan tâm">
+            <i class="bi bi-bell-fill"></i>
+            <span id="notifBadge"
+                  class="position-absolute top-0 start-100 translate-middle badge rounded-pill bg-danger {% if not unread_notification_count %}d-none{% endif %}"
+                  style="font-size: 0.65rem;">
+              {{ '9+' if unread_notification_count > 9 else unread_notification_count }}
+            </span>
+          </button>
+          <div class="dropdown-menu dropdown-menu-end shadow border-0 p-0 mt-2" style="width: 340px; max-width: 92vw;">
+            <div class="d-flex justify-content-between align-items-center px-3 py-2 border-bottom bg-light rounded-top">
+              <span class="fw-bold small text-dark"><i class="bi bi-bell-fill text-warning me-1"></i>Thông báo giảm giá</span>
+              <div class="d-flex gap-2">
+                <button type="button" id="notifReadAllBtn" class="btn btn-link btn-sm p-0 text-decoration-none small text-success fw-semibold">Đã đọc hết</button>
+                <button type="button" id="notifClearBtn" class="btn btn-link btn-sm p-0 text-decoration-none small text-danger">Xóa hết</button>
+              </div>
+            </div>
+            <div id="notifList" style="max-height: 360px; overflow-y: auto;">
+              {% if user_notifications %}
+                {% for n in user_notifications %}
+                <a href="{{ url_for('main.product_detail', product_id=n.product_id) if n.product_id else url_for('main.list_alerts') }}"
+                   class="dropdown-item px-3 py-2 border-bottom text-wrap notif-item {{ 'bg-success-subtle' if not n.is_read else '' }}"
+                   data-notif-id="{{ n.id }}">
+                  <div class="d-flex justify-content-between align-items-center gap-1 mb-1">
+                    <span class="badge bg-secondary" style="font-size: 0.65rem;">{{ n.platform }}</span>
+                    <span class="text-muted" style="font-size: 0.7rem;">{{ n.created_at|vn_time('%H:%M %d/%m') }}</span>
+                  </div>
+                  <div class="fw-semibold small text-dark">{{ n.product_name }}</div>
+                  <div class="small text-danger fw-semibold">{{ n.message or (n.new_price|vnd) }}</div>
+                </a>
+                {% endfor %}
+              {% else %}
+                <div class="text-center text-muted small py-4 px-3">
+                  <i class="bi bi-bell-slash d-block fs-4 mb-1"></i>
+                  Chưa có thông báo giảm giá nào cho sản phẩm quan tâm.
+                </div>
+              {% endif %}
+            </div>
+            <div class="px-3 py-2 border-top text-center bg-light rounded-bottom">
+              <a href="{{ url_for('main.list_alerts') }}" class="small fw-semibold text-success text-decoration-none">
+                Quản lý sản phẩm quan tâm <i class="bi bi-arrow-right ms-1"></i>
+              </a>
+            </div>
+          </div>
+        </li>
+        <li class="nav-item d-flex align-items-center text-white text-nowrap small">
+          <i class="bi bi-person-circle me-1"></i>{{ g.user.email }}
+        </li>
+        <li class="nav-item">
+          <a class="btn btn-outline-light btn-sm text-nowrap" href="{{ url_for('auth.logout') }}">Đăng xuất</a>
+        </li>
+        {% else %}
+        <li class="nav-item">
+          <a class="btn btn-outline-light btn-sm text-nowrap" href="{{ url_for('auth.login') }}">Đăng nhập</a>
+        </li>
+        <li class="nav-item">
+          <a class="btn btn-warning btn-sm fw-semibold text-nowrap" href="{{ url_for('auth.register') }}">Đăng ký</a>
+        </li>
+        {% endif %}
+      </ul>
+    </div>
+  </nav>
+
+  <main class="container my-4 flex-grow-1">
+    {% with messages = get_flashed_messages(with_categories=true) %}
+      {% if messages %}
+        {% for category, message in messages %}
+          <div class="alert alert-{{ category }} alert-dismissible fade show shadow-sm" role="alert">
+            {{ message }}
+            <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+          </div>
+        {% endfor %}
+      {% endif %}
+    {% endwith %}
+
+    {% block content %}{% endblock %}
+  </main>
+
+  <footer class="bg-white border-top py-3 text-center text-muted small">
+    <div class="container">
+      Bài Tập Lớn Lập Trình Python &mdash; Hệ thống theo dõi giá sản phẩm &amp; cảnh báo qua Gmail
+    </div>
+  </footer>
+
+  <!-- Modal hỏi nhu cầu / sở thích -->
+  <div class="modal fade" id="preferencesModal" tabindex="-1" aria-labelledby="preferencesModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-lg modal-dialog-centered">
+      <div class="modal-content border-0 shadow">
+        <div class="modal-header navbar-pricetracker text-white">
+          <h5 class="modal-title fw-bold" id="preferencesModalLabel">
+            <i class="bi bi-stars me-2"></i>Bạn đang quan tâm sản phẩm &amp; cửa hàng nào?
+          </h5>
+          <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+        </div>
+        <form method="post" action="{{ url_for('main.save_preferences') }}">
+          <div class="modal-body p-4">
+            <div class="mb-3">
+              <label class="form-label fw-semibold">Từ khóa sản phẩm quan tâm (tùy chọn)</label>
+              <input type="text" name="keyword" class="form-control"
+                     value="{{ user_prefs.get('keyword', '') }}"
+                     placeholder="VD: iPhone, MacBook, Tai nghe Sony...">
+            </div>
+
+            <div class="mb-3">
+              <label class="form-label fw-semibold d-block">Danh mục quan tâm</label>
+              <div class="d-flex flex-wrap gap-2">
+                {% for cat in modal_categories %}
+                <div class="form-check form-check-inline border rounded ps-4 pe-3 py-1 bg-light m-0">
+                  <input class="form-check-input" type="checkbox" name="categories" value="{{ cat }}"
+                         id="pref_cat_{{ loop.index }}"
+                         {% if cat in user_prefs.get('categories', []) %}checked{% endif %}>
+                  <label class="form-check-label small" for="pref_cat_{{ loop.index }}">{{ cat }}</label>
+                </div>
+                {% endfor %}
+              </div>
+            </div>
+
+            <div class="mb-2">
+              <label class="form-label fw-semibold d-block">Chọn 1 hoặc nhiều cửa hàng / sàn</label>
+              {% if modal_real_platforms %}
+              <div class="small fw-semibold text-success mb-1"><i class="bi bi-patch-check-fill me-1"></i>Sàn thật</div>
+              <div class="d-flex flex-wrap gap-2 mb-2">
+                {% for p in modal_real_platforms %}
+                <div class="form-check form-check-inline border rounded ps-4 pe-3 py-1 bg-light m-0">
+                  <input class="form-check-input" type="checkbox" name="platforms" value="{{ p }}"
+                         id="pref_real_{{ loop.index }}"
+                         {% if p in user_prefs.get('platforms', []) %}checked{% endif %}>
+                  <label class="form-check-label small" for="pref_real_{{ loop.index }}">{{ p }}</label>
+                </div>
+                {% endfor %}
+              </div>
+              {% endif %}
+              {% if modal_mock_platforms %}
+              <div class="small fw-semibold text-secondary mb-1"><i class="bi bi-shop me-1"></i>Sàn ảo (:5001)</div>
+              <div class="d-flex flex-wrap gap-2">
+                {% for p in modal_mock_platforms %}
+                <div class="form-check form-check-inline border rounded ps-4 pe-3 py-1 bg-light m-0">
+                  <input class="form-check-input" type="checkbox" name="platforms" value="{{ p }}"
+                         id="pref_mock_{{ loop.index }}"
+                         {% if p in user_prefs.get('platforms', []) %}checked{% endif %}>
+                  <label class="form-check-label small" for="pref_mock_{{ loop.index }}">{{ p }}</label>
+                </div>
+                {% endfor %}
+              </div>
+              {% endif %}
+            </div>
+          </div>
+          <div class="modal-footer justify-content-between">
+            <button type="submit" form="skipPreferencesForm" class="btn btn-outline-secondary">Bỏ qua</button>
+            <button type="submit" class="btn btn-primary fw-semibold">
+              <i class="bi bi-check2-circle me-1"></i>Lưu sở thích &amp; Lọc ngay
+            </button>
+          </div>
+        </form>
+        <form id="skipPreferencesForm" method="post" action="{{ url_for('main.skip_preferences') }}"></form>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast thông báo giảm giá trực tiếp từ Mock Store -->
+  <div class="toast-container position-fixed bottom-0 end-0 p-3" id="syncToastContainer" style="z-index: 1090;"></div>
+
+  <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+  <script>
+  (function () {
+    const container = document.getElementById("syncToastContainer");
+    if (!container || !window.bootstrap) return;
+
+    function formatVnd(n) {
+      return Number(n).toLocaleString("vi-VN") + "₫";
+    }
+
+    function showDropToast(drop) {
+      const toastEl = document.createElement("div");
+      toastEl.className = "toast align-items-center text-bg-success border-0 shadow";
+      toastEl.setAttribute("role", "alert");
+      const saleBadge = drop.sale_quantity
+        ? `<div class="small mt-1"><span class="badge bg-warning text-dark">Còn ${drop.sale_remaining}/${drop.sale_quantity} suất</span></div>`
+        : "";
+      toastEl.innerHTML = `
+        <div class="d-flex">
+          <div class="toast-body">
+            <strong>Giảm giá mới (${drop.platform}):</strong><br>
+            <a href="/products/${drop.product_id}" class="text-white fw-semibold text-decoration-underline">${drop.name}</a><br>
+            <span>${formatVnd(drop.old_price)} &rarr; <strong>${formatVnd(drop.new_price)}</strong></span>
+            ${saleBadge}
+          </div>
+          <button type="button" class="btn-close btn-close-white me-2 m-auto" data-bs-dismiss="toast"></button>
+        </div>
+      `;
+      container.appendChild(toastEl);
+      const toast = new bootstrap.Toast(toastEl, { delay: 7000 });
+      toast.show();
+      toastEl.addEventListener("hidden.bs.toast", () => toastEl.remove());
+    }
+
+    const notifBadge = document.getElementById("notifBadge");
+    const notifList = document.getElementById("notifList");
+    const notifBellBtn = document.getElementById("notifBellBtn");
+    const notifReadAllBtn = document.getElementById("notifReadAllBtn");
+    const notifClearBtn = document.getElementById("notifClearBtn");
+    let lastUnreadCount = notifBadge && !notifBadge.classList.contains("d-none")
+      ? (notifBadge.textContent.trim() === "9+" ? 10 : parseInt(notifBadge.textContent.trim(), 10) || 0)
+      : 0;
+
+    function escHtml(s) {
+      return String(s || "").replace(/[&<>"']/g, (c) => ({
+        "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+      }[c]));
+    }
+
+    function setNotifBadge(count) {
+      lastUnreadCount = Number(count) || 0;
+      if (!notifBadge) return;
+      if (lastUnreadCount > 0) {
+        notifBadge.textContent = lastUnreadCount > 9 ? "9+" : String(lastUnreadCount);
+        notifBadge.classList.remove("d-none");
+      } else {
+        notifBadge.textContent = "0";
+        notifBadge.classList.add("d-none");
+      }
+    }
+
+    function renderNotifItems(items) {
+      if (!notifList) return;
+      if (!items || items.length === 0) {
+        notifList.innerHTML = `<div class="text-center text-muted small py-4 px-3"><i class="bi bi-bell-slash d-block fs-4 mb-1"></i>Chưa có thông báo giảm giá nào cho sản phẩm quan tâm.</div>`;
+        return;
+      }
+      notifList.innerHTML = items.map((n) => {
+        const href = n.product_id ? `/products/${n.product_id}` : "/alerts";
+        const cls = n.is_read ? "" : "bg-success-subtle";
+        return `
+          <a href="${href}" class="dropdown-item px-3 py-2 border-bottom text-wrap notif-item ${cls}" data-notif-id="${n.id}">
+            <div class="d-flex justify-content-between align-items-center gap-1 mb-1">
+              <span class="badge bg-secondary" style="font-size: 0.65rem;">${escHtml(n.platform)}</span>
+              <span class="text-muted" style="font-size: 0.7rem;">${escHtml(n.created_vn)}</span>
+            </div>
+            <div class="fw-semibold small text-dark">${escHtml(n.product_name)}</div>
+            <div class="small text-danger fw-semibold">${escHtml(n.message || formatVnd(n.new_price))}</div>
+          </a>
+        `;
+      }).join("");
+    }
+
+    async function refreshNotifications() {
+      if (!notifBellBtn) return;
+      try {
+        const res = await fetch("/api/notifications");
+        if (!res.ok) return;
+        const data = await res.json();
+        setNotifBadge(data.unread_count);
+        renderNotifItems(data.items);
+      } catch (_) {}
+    }
+
+    if (notifBellBtn) {
+      notifBellBtn.addEventListener("show.bs.dropdown", refreshNotifications);
+    }
+    if (notifReadAllBtn) {
+      notifReadAllBtn.addEventListener("click", async () => {
+        const res = await fetch("/api/notifications/read-all", { method: "POST" });
+        if (res.ok) refreshNotifications();
+      });
+    }
+    if (notifClearBtn) {
+      notifClearBtn.addEventListener("click", async () => {
+        const res = await fetch("/api/notifications/clear", { method: "POST" });
+        if (res.ok) refreshNotifications();
+      });
+    }
+    if (notifList) {
+      notifList.addEventListener("click", (ev) => {
+        const item = ev.target.closest(".notif-item[data-notif-id]");
+        if (!item) return;
+        const id = item.dataset.notifId;
+        if (navigator.sendBeacon) {
+          navigator.sendBeacon(`/api/notifications/${id}/read`);
+        } else {
+          fetch(`/api/notifications/${id}/read`, { method: "POST", keepalive: true }).catch(() => {});
+        }
+      });
+    }
+
+    async function pollMockDrops() {
+      try {
+        const res = await fetch("/api/mock-sync/poll");
+        if (!res.ok) return;
+        const data = await res.json();
+        const drops = data.drops || [];
+        drops.slice(0, 3).forEach(showDropToast);
+        if (drops.length > 3) {
+          const extra = document.createElement("div");
+          extra.className = "toast align-items-center text-bg-dark border-0 shadow";
+          extra.setAttribute("role", "alert");
+          extra.innerHTML = `
+            <div class="d-flex">
+              <div class="toast-body small">...và <strong>${drops.length - 3}</strong> sản phẩm khác vừa giảm giá!</div>
+              <button type="button" class="btn-close btn-close-white me-2 m-auto" data-bs-dismiss="toast"></button>
+            </div>
+          `;
+          container.appendChild(extra);
+          const toast = new bootstrap.Toast(extra, { delay: 6000 });
+          toast.show();
+          extra.addEventListener("hidden.bs.toast", () => extra.remove());
+        }
+        if (notifBellBtn && typeof data.unread_notifications === "number" && data.unread_notifications !== lastUnreadCount) {
+          refreshNotifications();
+        }
+      } catch (_) {}
+    }
+
+    setInterval(pollMockDrops, 4000);
+  })();
+
+  (function () {
+    function formatCountdown(sec) {
+      if (sec <= 0) return "Đã kết thúc";
+      const h = Math.floor(sec / 3600);
+      const m = Math.floor((sec % 3600) / 60);
+      const s = sec % 60;
+      const pad = (n) => String(n).padStart(2, "0");
+      return h > 0 ? `${pad(h)}:${pad(m)}:${pad(s)}` : `${pad(m)}:${pad(s)}`;
+    }
+    function updateCountdowns() {
+      const now = Date.now();
+      document.querySelectorAll(".sale-countdown[data-sale-end]").forEach((el) => {
+        const endIso = el.dataset.saleEnd;
+        if (!endIso) return;
+        const endMs = Date.parse(endIso);
+        if (!Number.isNaN(endMs)) {
+          el.textContent = formatCountdown(Math.floor((endMs - now) / 1000));
+        }
+      });
+    }
+    updateCountdowns();
+    setInterval(updateCountdowns, 1000);
+  })();
+  </script>
+  {% block scripts %}{% endblock %}
+</body>
+</html>

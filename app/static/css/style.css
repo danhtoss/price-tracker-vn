@@ -1,0 +1,128 @@
+:root {
+  --pt-primary: #059669;
+  --pt-primary-dark: #064e3b;
+  --pt-secondary: #10b981;
+  --pt-accent: #ea580c;
+  --pt-accent-hover: #c2410c;
+  --pt-bg: #f4f7f6;
+  --pt-surface: #ffffff;
+  --pt-surface-soft: #ecfdf5;
+  --pt-text: #0f172a;
+  --pt-muted: #475569;
+  --pt-border: #e2e8f0;
+  --pt-border-emerald: #a7f3d0;
+}
+
+body {
+  font-family: "Nunito Sans", system-ui, -apple-system, sans-serif;
+  background-color: var(--pt-bg);
+  color: var(--pt-text);
+  line-height: 1.55;
+}
+
+h1, h2, h3, h4, h5, h6, .navbar-brand, .price-figure {
+  font-family: "Rubik", system-ui, -apple-system, sans-serif;
+}
+
+.price-figure {
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+}
+
+.navbar-pricetracker {
+  background: linear-gradient(135deg, var(--pt-primary-dark) 0%, var(--pt-primary) 100%);
+}
+
+.hero-showcase {
+  background: linear-gradient(135deg, #ffffff 0%, var(--pt-surface-soft) 100%);
+  border: 1px solid var(--pt-border-emerald);
+  border-radius: 1rem;
+}
+
+.surface-card {
+  background-color: var(--pt-surface);
+  border: 1px solid var(--pt-border);
+  border-radius: 1rem;
+}
+
+.btn-accent {
+  background-color: var(--pt-accent);
+  border-color: var(--pt-accent);
+  color: #ffffff;
+}
+
+.btn-accent:hover,
+.btn-accent:focus-visible {
+  background-color: var(--pt-accent-hover);
+  border-color: var(--pt-accent-hover);
+  color: #ffffff;
+}
+
+.product-card {
+  border-radius: 1rem;
+  border: 1px solid var(--pt-border);
+  background: var(--pt-surface);
+  transition: transform 0.2s ease, box-shadow 0.2s ease, border-color 0.2s ease;
+}
+
+.product-card:hover {
+  transform: translateY(-4px);
+  box-shadow: 0 12px 24px -8px rgba(5, 150, 105, 0.16);
+  border-color: var(--pt-secondary);
+}
+
+.product-img-wrap {
+  background: #f8fafc;
+  border-top-left-radius: 1rem;
+  border-top-right-radius: 1rem;
+  border-bottom: 1px solid var(--pt-border);
+}
+
+.product-thumb {
+  height: 176px;
+  object-fit: contain;
+  transition: transform 0.2s ease;
+}
+
+.product-card:hover .product-thumb {
+  transform: scale(1.03);
+}
+
+.text-truncate-2 {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  line-height: 1.35;
+  min-height: 2.7em;
+  max-height: 2.7em;
+}
+
+.form-select {
+  -webkit-appearance: none;
+  -moz-appearance: none;
+  appearance: none;
+}
+
+.form-select::picker-icon {
+  display: none;
+}
+
+.form-control:focus,
+.form-select:focus,
+.form-check-input:focus,
+.btn:focus-visible {
+  border-color: var(--pt-primary);
+  box-shadow: 0 0 0 0.2rem rgba(5, 150, 105, 0.25);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .product-card,
+  .product-thumb {
+    transition: none;
+  }
+  .product-card:hover,
+  .product-card:hover .product-thumb {
+    transform: none;
+  }
+}

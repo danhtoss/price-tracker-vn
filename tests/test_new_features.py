@@ -1,0 +1,519 @@
+import pytest
+
+from app import create_app
+from app.config import TestConfig
+from app.crawlers import MockStoreCrawler, get_crawler_for_url
+from app.models import db_session
+from app.models.product import Product
+from app.services.recommendation_service import recommend_for_product
+from mock_store.app import app as mock_app
+from mock_store.catalog import MockCatalog
+
+
+@pytest.fixture
+def client():
+    app = create_app(config_class=TestConfig, start_background_scheduler=False)
+    with app.test_client() as c:
+        yield c
+    db_session.remove()
+
+
+def test_onboarding_modal_and_multi_filter_pagination(client):
+    # Tạo 26 sản phẩm để kiểm tra phân trang 24 SP/trang
+    for i in range(1, 27):
+        db_session.add(
+            Product(
+                url=f"http://127.0.0.1:5001/product/{i}",
+                name=f"Apple iPhone Model {i}",
+                platform="TechZone" if i % 2 == 0 else "MegaMart",
+                category="Điện thoại",
+                brand="Apple",
+                current_price=20000000.0 + i * 100000,
+            )
+        )
+    db_session.commit()
+
+    # Lần đầu vào / vẫn trả 200 OK (không redirect) và có Modal sở thích
+    resp = client.get("/")
+    assert resp.status_code == 200
+    html = resp.get_data(as_text=True)
+    assert "preferencesModal" in html
+    assert "Trang 1/2" in html
+
+    # Lưu sở thích qua POST /preferences
+    pref_resp = client.post(
+        "/preferences",
+        data={"categories": ["Điện thoại"], "platforms": ["TechZone"], "keyword": "iPhone"},
+        follow_redirects=True,
+    )
+    assert pref_resp.status_code == 200
+    assert "13 sản phẩm" in pref_resp.get_data(as_text=True)
+
+    # Lọc nhiều cửa hàng qua getlist("platform")
+    multi_resp = client.get("/?platform=TechZone&platform=MegaMart&category=Điện thoại")
+    assert multi_resp.status_code == 200
+    assert "26 sản phẩm" in multi_resp.get_data(as_text=True)
+
+    # Thêm 1 sản phẩm thật để kiểm tra ưu tiên sản phẩm thật lên trước khi tìm kiếm
+    db_session.add(
+        Product(
+            url="https://tiki.vn/apple-iphone-real-p123.html",
+            name="Apple iPhone 17 Pro Max",
+            platform="Tiki",
+            category="Điện thoại",
+            brand="Apple",
+            current_price=30000000.0,
+        )
+    )
+    db_session.commit()
+
+    # Tìm kiếm không dấu ("dien thoai") ưu tiên chỉ trả về sản phẩm thật và bảng so sánh giá sàn thật
+    no_accent_resp = client.get("/?q=dien thoai")
+    assert no_accent_resp.status_code == 200
+    no_accent_html = no_accent_resp.get_data(as_text=True)
+    assert "1 sản phẩm" in no_accent_html
+    assert "Sàn thật" in no_accent_html
+    assert "Sàn ảo (:5001)" in no_accent_html
+    assert "So sánh giá trên mọi nền tảng" in no_accent_html
+    assert "Sản phẩm thật trên các sàn" in no_accent_html
+
+    # Bỏ qua modal
+    skip_resp = client.post("/preferences/skip", follow_redirects=True)
+    assert skip_resp.status_code == 200
+
+    # Tắt hiển thị sản phẩm ảo MockStore -> khi xem tất cả (?reset=1) chỉ còn 1 sản phẩm thật
+    toggle_off = client.post("/mock-sync/toggle", follow_redirects=True)
+    assert toggle_off.status_code == 200
+    assert "Đang ẩn SP ảo (:5001)" in toggle_off.get_data(as_text=True)
+    real_only = client.get("/?reset=1")
+    assert "1 sản phẩm" in real_only.get_data(as_text=True)
+
+    # Bật lại hiển thị sản phẩm ảo MockStore
+    toggle_on = client.post("/mock-sync/toggle", follow_redirects=True)
+    assert toggle_on.status_code == 200
+    assert "Đang hiện SP ảo (:5001)" in toggle_on.get_data(as_text=True)
+
+
+def test_recommendation_scoring(client):
+    target = Product(
+        url="http://127.0.0.1:5001/product/100",
+        name="Apple iPhone 16 Pro 256GB",
+        platform="TechZone",
+        category="Điện thoại",
+        brand="Apple",
+        current_price=25000000.0,
+    )
+    cheaper_other = Product(
+        url="http://127.0.0.1:5001/product/101",
+        name="Apple iPhone 16 Pro 256GB",
+        platform="MegaMart",
+        category="Điện thoại",
+        brand="Apple",
+        current_price=23500000.0,
+    )
+    unrelated = Product(
+        url="http://127.0.0.1:5001/product/102",
+        name="Garmin Watch Active",
+        platform="VNShop",
+        category="Đồng hồ thông minh",
+        brand="Garmin",
+        current_price=5000000.0,
+    )
+    db_session.add_all([target, cheaper_other, unrelated])
+    db_session.commit()
+
+    recs = recommend_for_product(target, limit=4)
+    assert len(recs) == 1
+    assert recs[0]["product"].id == cheaper_other.id
+    assert recs[0]["savings"] == 1500000.0
+    assert any("Rẻ hơn ở MegaMart" in r for r in recs[0]["reasons"])
+
+
+def test_mock_store_catalog_and_crawler():
+    cat = MockCatalog()
+    assert len(cat.products) == 1000
+
+    p = cat.apply_discount(1, discount_percent=20)
+    assert p is not None and p.is_discounted is True
+    assert p.current_price < p.original_price
+
+    changes = cat.get_changes()
+    assert any(item.id == 1 for item in changes)
+
+    restored = cat.restore_price(1)
+    assert restored is not None and restored.is_discounted is False
+
+    # MockStoreCrawler chỉ bắt port 5001
+    assert isinstance(get_crawler_for_url("http://127.0.0.1:5001/product/1"), MockStoreCrawler)
+    assert not MockStoreCrawler.can_handle("http://127.0.0.1:5000/products/1")
+
+    with mock_app.test_client() as mc:
+        assert mc.get("/").status_code == 200
+        assert mc.get("/admin").status_code == 200
+        assert mc.get("/svg/1.svg").status_code == 200
+        assert mc.get("/api/products/1").get_json()["id"] == 1
+        assert mc.get("/api/products/changes").status_code == 200
+
+
+def test_live_search_and_save_persists_real_products(client, monkeypatch):
+    from app.crawlers.base import ProductData
+    from app.services import live_search_service
+
+    live_search_service._RECENT_LIVE_QUERIES.clear()
+    monkeypatch.setattr(
+        live_search_service,
+        "_search_tiki",
+        lambda q, limit=3: [
+            ProductData(
+                name="iPhone 16 128GB",
+                price=21990000.0,
+                image_url="https://salt.tikicdn.com/test.jpg",
+                platform="Tiki",
+                url="https://tiki.vn/iphone-16-p999.html",
+            )
+        ],
+    )
+    monkeypatch.setattr(live_search_service, "_search_cellphones", lambda q, limit=3: [])
+    monkeypatch.setattr(
+        live_search_service,
+        "_search_fptshop",
+        lambda q, limit=3: [
+            ProductData(
+                name="iPhone 16 128GB",
+                price=24990000.0,
+                image_url="https://cdn2.fptshop.com.vn/test.png",
+                platform="FPT Shop",
+                url="https://fptshop.com.vn/dien-thoai/iphone-16",
+            )
+        ],
+    )
+    monkeypatch.setattr(live_search_service, "_search_tgdd", lambda q, limit=3: [])
+
+    saved = live_search_service.live_search_and_save("iphone 16")
+    assert saved == 2
+    assert db_session.query(Product).count() == 2
+    # Gọi lại trong TTL 5 phút -> dùng cache, không quét lại
+    assert live_search_service.live_search_and_save("iphone 16") == 0
+
+
+def test_review_fixes_timeout_multicat_garmin_and_mock_discount(client, monkeypatch):
+    from app.services import live_search_service
+    from app.services.recommendation_service import infer_category_and_brand
+
+    # 1. Garmin được nhận diện brand
+    assert infer_category_and_brand("Garmin Forerunner 265") == ("Đồng hồ thông minh", "Garmin")
+
+    # 2. Đa danh mục ở Modal giữ nguyên khi chuyển sang trang 2 và tự bật show_mock khi chọn TechZone
+    for i in range(1, 27):
+        db_session.add(
+            Product(
+                url=f"http://127.0.0.1:5001/product/{500 + i}",
+                name=f"MultiCat Item {i}",
+                platform="TechZone",
+                category="Điện thoại" if i <= 25 else "Laptop",
+                brand="Apple",
+                current_price=10000000.0,
+            )
+        )
+    db_session.commit()
+
+    client.post("/mock-sync/toggle")  # tắt show_mock -> False
+    pref = client.post(
+        "/preferences",
+        data={"categories": ["Điện thoại", "Laptop"], "platforms": ["TechZone"]},
+        follow_redirects=True,
+    )
+    assert "Đang hiện SP ảo (:5001)" in pref.get_data(as_text=True)
+    page2 = client.get("/?page=2")
+    assert page2.status_code == 200
+    assert "26 sản phẩm" in page2.get_data(as_text=True)
+
+    # 3. TimeoutError trong as_completed không gây crash 500
+    live_search_service._RECENT_LIVE_QUERIES.clear()
+
+    def raise_timeout(*args, **kwargs):
+        raise TimeoutError("simulated timeout")
+
+    monkeypatch.setattr(live_search_service, "as_completed", raise_timeout)
+    saved, report = live_search_service.live_search_with_report("macbook")
+    assert saved == 0
+    assert report["total_found"] == 0
+
+    # 4. Nhập chữ vào /admin/discount trên MockStore không bị lỗi 500
+    with mock_app.test_client() as mc:
+        resp = mc.post("/admin/discount/1", data={"discount_percent": "abc"}, follow_redirects=False)
+        assert resp.status_code == 302
+
+
+def test_recommendations_respect_brand_and_price_range(client):
+    from app.services.recommendation_service import recommend_for_preferences
+
+    searched_apple = Product(
+        url="http://127.0.0.1:5001/product/901",
+        name="Apple Pro Max 128GB (Điện thoại)",
+        platform="VNShop",
+        category="Điện thoại",
+        brand="Apple",
+        current_price=18700000.0,
+    )
+    apple_in_range_real = Product(
+        url="https://fptshop.com.vn/dien-thoai/iphone-14-pro-max",
+        name="iPhone 14 Pro Max",
+        platform="FPT Shop",
+        category="Điện thoại",
+        brand="Apple",
+        current_price=15990000.0,
+    )
+    apple_in_range_mock = Product(
+        url="http://127.0.0.1:5001/product/902",
+        name="Apple Pro Max 128GB (Điện thoại)",
+        platform="TechZone",
+        category="Điện thoại",
+        brand="Apple",
+        current_price=17300000.0,
+    )
+    samsung_same_cat = Product(
+        url="https://fptshop.com.vn/dien-thoai/samsung-galaxy-s24-ultra",
+        name="Samsung Galaxy S24 Ultra 5G",
+        platform="FPT Shop",
+        category="Điện thoại",
+        brand="Samsung",
+        current_price=23450000.0,
+    )
+    apple_way_too_expensive = Product(
+        url="https://tiki.vn/apple-iphone-17-pro-max-p999.html",
+        name="Apple iPhone 17 Pro Max",
+        platform="Tiki",
+        category="Điện thoại",
+        brand="Apple",
+        current_price=33150000.0,
+    )
+    db_session.add_all(
+        [
+            searched_apple,
+            apple_in_range_real,
+            apple_in_range_mock,
+            samsung_same_cat,
+            apple_way_too_expensive,
+        ]
+    )
+    db_session.commit()
+
+    # Tìm Apple 18.7tr -> ưu tiên Apple trong tầm giá, KHÔNG đẩy Samsung hay Apple 33tr lên đầu
+    recs = recommend_for_preferences(
+        categories=["Điện thoại"],
+        keyword="Apple Pro Max 128GB",
+        limit=2,
+        include_mock=True,
+        reference_price=18700000.0,
+        exclude_ids={searched_apple.id},
+    )
+    rec_ids = [r.id for r in recs]
+    assert rec_ids == [apple_in_range_real.id, apple_in_range_mock.id]
+
+    # Tương tự cho recommend_for_product ở trang chi tiết (đúng hãng Apple, trong tầm giá, ưu tiên rẻ hơn ở cửa hàng khác)
+    detail_recs = recommend_for_product(searched_apple, limit=2)
+    assert [d["product"].id for d in detail_recs] == [apple_in_range_mock.id, apple_in_range_real.id]
+
+
+def test_category_first_recs_synonyms_and_comparison_savings(client):
+    from app.services.recommendation_service import (
+        build_price_comparison,
+        recommend_for_preferences,
+    )
+    from app.utils.text_utils import matches_vi_query
+
+    # 1. Từ đồng nghĩa "may tinh xach tay" không được khớp iPad / máy tính bảng
+    assert matches_vi_query("Máy tính bảng iPad A16 WiFi", "may tinh xach tay") is False
+    assert matches_vi_query("Laptop Asus Vivobook 14", "may tinh xach tay") is True
+
+    # 2. recommend_for_product trên Điện thoại phải ưu tiên Điện thoại hơn Đồng hồ/Tablet cùng hãng
+    phone_target = Product(
+        url="https://tiki.vn/iphone-17-pm-test.html",
+        name="Apple iPhone 17 Pro Max",
+        platform="Tiki",
+        category="Điện thoại",
+        brand="Apple",
+        current_price=11796000.0,
+    )
+    apple_watch = Product(
+        url="http://127.0.0.1:5001/product/951",
+        name="Apple Watch Active 45mm (Đồng hồ thông minh)",
+        platform="VNShop",
+        category="Đồng hồ thông minh",
+        brand="Apple",
+        current_price=11800000.0,
+    )
+    apple_phone = Product(
+        url="https://fptshop.com.vn/dien-thoai/iphone-16e-test",
+        name="iPhone 16e",
+        platform="FPT Shop",
+        category="Điện thoại",
+        brand="Apple",
+        current_price=13690000.0,
+    )
+    apple_laptop = Product(
+        url="https://fptshop.com.vn/may-tinh-xach-tay/macbook-test",
+        name="Laptop MacBook Air",
+        platform="FPT Shop",
+        category="Laptop",
+        brand="Apple",
+        current_price=15000000.0,
+    )
+    db_session.add_all([phone_target, apple_watch, apple_phone, apple_laptop])
+    db_session.commit()
+
+    p_recs = recommend_for_product(phone_target, limit=1)
+    assert p_recs[0]["product"].id == apple_phone.id
+
+    # 3. recommend_for_preferences suy luận danh mục từ keyword không dấu "dien thoai"
+    pref_recs = recommend_for_preferences(keyword="dien thoai", limit=1, include_mock=True)
+    assert pref_recs[0].category == "Điện thoại"
+
+    # 4. build_price_comparison tính savings dựa trên đúng 10 dòng hiển thị
+    many = [
+        Product(
+            url=f"https://fptshop.com.vn/laptop/l{i}",
+            name=f"Laptop Model {i}",
+            platform="FPT Shop",
+            category="Laptop",
+            brand="Asus",
+            current_price=10000000.0 + i * 1000000.0,
+        )
+        for i in range(15)
+    ]
+    groups = build_price_comparison(many)
+    assert len(groups[0]["offers"]) == 10
+    assert groups[0]["savings"] == groups[0]["offers"][-1].current_price - groups[0]["offers"][0].current_price
+
+    # 5. toggle_mock_store giữ nguyên next URL nội bộ (chống mất /?reset=1 do no-referrer)
+    tog = client.post("/mock-sync/toggle", data={"next": "/?reset=1"}, follow_redirects=False)
+    assert tog.status_code == 302
+    assert tog.headers["Location"].endswith("/?reset=1")
+
+    # Open-redirect protection: bỏ qua URL ngoài
+    tog_ext = client.post("/mock-sync/toggle", data={"next": "//evil.com"}, follow_redirects=False)
+    assert tog_ext.status_code == 302
+    assert tog_ext.headers["Location"].endswith("/")
+
+
+def test_mock_store_sale_quantity_and_time_tracking(client, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    from app.models.price_history import PriceHistory
+    from app.services import mock_sync_service
+
+    # 1. Tạo sale kèm số lượng=5 và thời lượng=15 phút
+    cat = MockCatalog()
+    p = cat.apply_discount(1, discount_percent=30, sale_quantity=5, duration_minutes=15)
+    assert p is not None and p.is_discounted is True
+    assert p.sale_quantity == 5
+    assert p.sale_sold == 0
+    assert p.sale_start_at is not None and p.sale_end_at is not None
+
+    # 2. Ghi nhận lượt mua: giảm dần suất còn lại, bán hết (5/5) tự khôi phục giá gốc
+    cat.record_sale_purchase(1, qty=2)
+    assert cat.get(1).sale_sold == 2
+    assert cat.get(1).is_discounted is True
+
+    cat.record_sale_purchase(1, qty=3)
+    sold_out_p = cat.get(1)
+    assert sold_out_p.is_discounted is False
+    assert sold_out_p.current_price == sold_out_p.original_price
+    assert sold_out_p.sale_quantity is None
+
+    # 3. Hết thời gian sale -> tự khôi phục giá gốc
+    p_exp = cat.apply_discount(2, discount_percent=20, sale_quantity=10, duration_minutes=10)
+    p_exp.sale_end_at = (datetime.now(timezone.utc) - timedelta(minutes=1)).isoformat()
+    checked = cat.get(2)
+    assert checked.is_discounted is False
+    assert checked.current_price == checked.original_price
+    assert checked.sale_end_at is None
+
+    # 4. sync_mock_changes() đồng bộ SL + thời gian mà không ghi trùng PriceHistory khi chỉ đổi sale_sold
+    mock_sync_service._last_sync_iso = None
+    sale_item = cat.apply_discount(3, discount_percent=25, sale_quantity=8, duration_minutes=20)
+    first_payload = {
+        "server_time": datetime.now(timezone.utc).isoformat(),
+        "items": [sale_item.to_dict()],
+    }
+
+    class _FakeResp:
+        def __init__(self, data):
+            self._data = data
+
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return self._data
+
+    monkeypatch.setattr(mock_sync_service.requests, "get", lambda *a, **kw: _FakeResp(first_payload))
+    res1 = mock_sync_service.sync_mock_changes()
+    assert res1["reachable"] is True and res1["updated"] == 1
+    assert res1["drops"][0]["sale_quantity"] == 8
+    assert res1["drops"][0]["sale_remaining"] == 8
+
+    prod = db_session.query(Product).filter_by(url=sale_item.url).first()
+    assert prod is not None
+    assert prod.sale_quantity == 8 and prod.sale_sold == 0
+    hist_count_before = db_session.query(PriceHistory).filter_by(product_id=prod.id).count()
+
+    # Chỉ tăng sale_sold (giá giữ nguyên)
+    cat.record_sale_purchase(3, qty=2)
+    second_payload = {
+        "server_time": datetime.now(timezone.utc).isoformat(),
+        "items": [cat.get(3).to_dict()],
+    }
+    monkeypatch.setattr(mock_sync_service.requests, "get", lambda *a, **kw: _FakeResp(second_payload))
+    res2 = mock_sync_service.sync_mock_changes()
+    assert res2["updated"] == 1 and res2["drops"] == []
+
+    prod = db_session.query(Product).filter_by(url=sale_item.url).first()
+    assert prod.sale_sold == 2
+    assert db_session.query(PriceHistory).filter_by(product_id=prod.id).count() == hist_count_before
+
+    # API /api/products/<id>/history trả về sale_info
+    api_resp = client.get(f"/api/products/{prod.id}/history")
+    assert api_resp.status_code == 200
+    sale_info = api_resp.get_json()["sale_info"]
+    assert sale_info["is_active"] is True
+    assert sale_info["quantity"] == 8
+    assert sale_info["sold"] == 2
+    assert sale_info["remaining"] == 6
+
+
+def test_mock_store_random_bulk_flash_sale():
+    cat = MockCatalog()
+    chosen = cat.apply_random_flash_sale(
+        count=7, min_percent=15, max_percent=30, min_qty=5, max_qty=20, duration_minutes=25
+    )
+    assert len(chosen) == 7
+    assert cat.count_discounted() == 7
+    for p in chosen:
+        assert p.is_discounted is True
+        assert 5 <= p.sale_quantity <= 20
+        assert p.sale_sold == 0
+        assert p.sale_start_at is not None and p.sale_end_at is not None
+
+    only_sale_items, only_sale_total = cat.list_products(only_discounted=True, per_page=50)
+    assert only_sale_total == 7 and len(only_sale_items) == 7
+
+    assert cat.restore_all_discounts() == 7
+    assert cat.count_discounted() == 0
+
+    # Test route /admin/random-sale, /admin?only_sale=1 và /admin/restore-all
+    from mock_store.app import catalog as live_catalog
+
+    live_catalog.restore_all_discounts()
+    with mock_app.test_client() as mc:
+        r = mc.post(
+            "/admin/random-sale",
+            data={"count": "5", "min_percent": "10", "max_percent": "25", "duration_minutes": "20"},
+            follow_redirects=True,
+        )
+        assert r.status_code == 200
+        assert "Đang Sale (5)" in r.get_data(as_text=True)
+
+        restore_resp = mc.post("/admin/restore-all", follow_redirects=True)
+        assert restore_resp.status_code == 200
+        assert "Đang Sale (0)" in restore_resp.get_data(as_text=True)

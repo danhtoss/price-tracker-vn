@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% block title %}Đăng ký tài khoản{% endblock %}
+
+{% block content %}
+<div class="row justify-content-center">
+  <div class="col-md-5">
+    <div class="card surface-card shadow-sm">
+      <div class="card-body p-4">
+        <h4 class="fw-bold text-center mb-1">Đăng ký tài khoản</h4>
+        <p class="text-center text-muted small mb-3">
+          Chỉ hỗ trợ địa chỉ <strong>@gmail.com</strong>. Hệ thống sẽ gửi mã OTP 6 số để xác minh trước khi kích hoạt.
+        </p>
+        <form method="post">
+          <div class="mb-3">
+            <label class="form-label small fw-semibold">Địa chỉ Gmail nhận thông báo</label>
+            <input type="email" name="email" class="form-control" required placeholder="example@gmail.com">
+          </div>
+          <div class="mb-3">
+            <label class="form-label small fw-semibold">Mật khẩu (tối thiểu 6 ký tự)</label>
+            <input type="password" name="password" class="form-control" minlength="6" required>
+          </div>
+          <div class="mb-3">
+            <label class="form-label small fw-semibold">Xác nhận mật khẩu</label>
+            <input type="password" name="confirm_password" class="form-control" minlength="6" required>
+          </div>
+          <button type="submit" class="btn btn-accent w-100 fw-semibold">
+            <i class="bi bi-envelope-paper me-1"></i>Đăng ký &amp; Gửi mã xác minh
+          </button>
+        </form>
+        <p class="text-center small mt-3 mb-0">
+          Đã có tài khoản? <a href="{{ url_for('auth.login') }}" class="text-success fw-semibold">Đăng nhập</a>
+        </p>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
