@@ -128,7 +128,7 @@ def seed():
             price = item["fallback_price"]
             image_url = item["fallback_image"]
             platform = item["platform"]
-            note_now = "Dữ liệu khởi tạo (Demo)"
+            note_now = "Ghi nhận giá ban đầu"
 
         from app.services.recommendation_service import infer_category_and_brand
 

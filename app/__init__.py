@@ -68,7 +68,7 @@ def _ensure_vercel_seed() -> None:
                     product_id=product.id,
                     price=price,
                     recorded_at=now,
-                    note="Dữ liệu khởi tạo (Vercel Demo)",
+                    note="Ghi nhận giá ban đầu",
                 )
             )
             db_session.add(
