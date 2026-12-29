@@ -56,17 +56,56 @@ _BRAND_KEYWORDS = (
     "Kidcare",
 )
 
+_ACCESSORY_KEYWORDS = (
+    "kep giu",
+    "day cap",
+    "cap sac",
+    "cap mang",
+    "day mang",
+    "den led",
+    "bo dung cu",
+    "ve sinh",
+    "op lung",
+    "cuong luc",
+    "mieng dan",
+    "tui chong soc",
+    "gia do",
+    "de tan nhiet",
+    "balo",
+    "lot chuot",
+    "sac du phong",
+    "cu sac",
+    "hub usb",
+    "dau chuyen",
+    "adapter",
+    "vo bao",
+    "bao da",
+    "ban phim roi",
+    "keo tu dinh",
+    "phu kien",
+    "dan man hinh",
+)
+
 _STOPWORDS = {"chinh", "hang", "inch", "pro", "max", "plus", "mini", "the", "and", "cho", "voi"}
+
+
+def is_accessory_name(name: str) -> bool:
+    """Nhận diện phụ kiện giá rẻ dễ chứa từ khóa 'laptop'/'điện thoại' trong tiêu đề."""
+    norm = normalize_vi(name)
+    return any(kw in norm for kw in _ACCESSORY_KEYWORDS)
 
 
 def infer_category_and_brand(name: str) -> tuple[Optional[str], Optional[str]]:
     """Suy luận danh mục và hãng sản xuất từ tên sản phẩm (hỗ trợ cả tiếng Việt không dấu)."""
     norm = normalize_vi(name)
     category = None
-    for cat, kws in _CATEGORY_KEYWORDS.items():
-        if any(kw in norm for kw in kws):
-            category = cat
-            break
+    if is_accessory_name(name):
+        category = "Phụ kiện"
+    else:
+        for cat, kws in _CATEGORY_KEYWORDS.items():
+            if any(kw in norm for kw in kws):
+                category = cat
+                break
 
     brand = None
     for b in _BRAND_KEYWORDS:

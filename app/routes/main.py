@@ -175,7 +175,10 @@ def index():
 
             force_refresh = request.args.get("refresh") == "1"
             _, live_report = live_search_with_report(
-                search_query, max_per_platform=5, force_refresh=force_refresh
+                search_query,
+                max_per_platform=5,
+                force_refresh=force_refresh,
+                category=selected_category,
             )
 
         matched = [

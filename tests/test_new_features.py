@@ -596,3 +596,38 @@ def test_real_product_discount_and_sold_count_display(client, monkeypatch):
     home_html = client.get("/?reset=1").get_data(as_text=True)
     assert "-17%" in home_html
     assert "Đã bán 6.450" in home_html
+
+
+def test_live_search_filters_accessories_and_uses_category(monkeypatch):
+    from app.services import live_search_service
+    from app.services.recommendation_service import infer_category_and_brand, is_accessory_name
+
+    # 1. Phụ kiện có chứa từ "laptop" bị gán là "Phụ kiện" chứ không phải "Laptop"
+    junk_name = "Kẹp giữ cố định dây cáp sạc điện thoại, laptop gọn gàng chống rối"
+    assert is_accessory_name(junk_name) is True
+    assert infer_category_and_brand(junk_name)[0] == "Phụ kiện"
+
+    # 2. _search_tiki dùng đúng category=8095 (không sort=price,asc) và lọc bỏ phụ kiện / giá rẻ
+    captured_params = {}
+
+    class _FakeResp:
+        status_code = 200
+
+        def json(self):
+            return {
+                "data": [
+                    {"name": junk_name, "price": 19000, "url_path": "kep-cap-p1.html"},
+                    {"name": "Đèn led USB mini cho laptop", "price": 25000, "url_path": "den-led-p2.html"},
+                    {"name": "Laptop Asus VivoBook 14", "price": 11990000, "url_path": "laptop-asus-p3.html"},
+                ]
+            }
+
+    def fake_get(url, params=None, headers=None, timeout=6):
+        captured_params.update(params or {})
+        return _FakeResp()
+
+    monkeypatch.setattr(live_search_service.requests, "get", fake_get)
+    items = live_search_service._search_tiki("laptop", limit=5, category="Laptop")
+    assert captured_params.get("category") == 8095
+    assert "sort" not in captured_params
+    assert [it.name for it in items] == ["Laptop Asus VivoBook 14"]

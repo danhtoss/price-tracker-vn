@@ -9,7 +9,7 @@ from app.crawlers import CrawlerError, ProductData, get_price
 from app.models import db_session
 from app.models.price_history import PriceHistory
 from app.models.product import Product
-from app.services.recommendation_service import infer_category_and_brand
+from app.services.recommendation_service import infer_category_and_brand, is_accessory_name
 from app.utils.logger import get_logger
 from app.utils.text_utils import matches_vi_query, normalize_vi
 
@@ -24,6 +24,39 @@ _HEADERS = {
 _CACHE_TTL_SECONDS = 300
 _RECENT_LIVE_QUERIES: dict[str, tuple[float, dict]] = {}
 
+_TIKI_CATEGORY_IDS = {
+    "Laptop": 8095,
+    "Điện thoại": 1795,
+    "Tai nghe": 1815,
+    "Máy tính bảng": 1794,
+    "Đồng hồ thông minh": 2657,
+}
+_MIN_PRICE_BY_CATEGORY = {
+    "Laptop": 3_000_000.0,
+    "Điện thoại": 1_500_000.0,
+    "Máy tính bảng": 1_500_000.0,
+    "Đồng hồ thông minh": 300_000.0,
+    "Tai nghe": 80_000.0,
+}
+
+
+def _resolve_target_category(query: str, explicit_category: str = "") -> str:
+    if explicit_category:
+        return explicit_category
+    inferred_cat, _ = infer_category_and_brand(query)
+    if inferred_cat and inferred_cat != "Phụ kiện":
+        return inferred_cat
+    return ""
+
+
+def _is_valid_result(name: str, price: float, target_category: str) -> bool:
+    if not target_category or target_category == "Phụ kiện":
+        return True
+    if target_category != "Tai nghe" and is_accessory_name(name):
+        return False
+    min_price = _MIN_PRICE_BY_CATEGORY.get(target_category, 0.0)
+    return price >= min_price
+
 
 def _matches_query_slug(text: str, query_tokens: list[str]) -> bool:
     norm = normalize_vi(text)
@@ -35,13 +68,17 @@ def _matches_query_slug(text: str, query_tokens: list[str]) -> bool:
     return any(tok in norm for tok in query_tokens)
 
 
-def _search_tiki(query: str, limit: int = 5) -> list[ProductData]:
+def _search_tiki(query: str, limit: int = 5, category: str = "") -> list[ProductData]:
     results: list[ProductData] = []
+    target_cat = _resolve_target_category(query, category)
+    params: dict = {"limit": max(limit * 6, 30), "q": query}
+    if target_cat in _TIKI_CATEGORY_IDS:
+        params["category"] = _TIKI_CATEGORY_IDS[target_cat]
     try:
         resp = requests.get(
             "https://tiki.vn/api/v2/products",
-            params={"limit": max(limit * 3, 15), "q": query, "sort": "price,asc"},
-            headers=_HEADERS,
+            params=params,
+            headers={"User-Agent": "Mozilla/5.0", "Accept": "application/json"},
             timeout=6,
         )
         if resp.status_code != 200:
@@ -51,6 +88,8 @@ def _search_tiki(query: str, limit: int = 5) -> list[ProductData]:
             price = float(item.get("price") or 0)
             url_path = item.get("url_path") or ""
             if not name or price <= 0 or not url_path:
+                continue
+            if not _is_valid_result(name, price, target_cat):
                 continue
             sold_raw = item.get("quantity_sold")
             if isinstance(sold_raw, dict):
@@ -63,6 +102,7 @@ def _search_tiki(query: str, limit: int = 5) -> list[ProductData]:
                     image_url=item.get("thumbnail_url"),
                     platform="Tiki",
                     url=f"https://tiki.vn/{url_path.split('?')[0].lstrip('/')}",
+                    category=target_cat or None,
                     original_price=float(orig_raw) if orig_raw and float(orig_raw) > 0 else None,
                     sold_count=int(sold_raw) if isinstance(sold_raw, (int, float)) else None,
                 )
@@ -178,7 +218,10 @@ def _search_tgdd(query: str, limit: int = 5) -> list[ProductData]:
 
 
 def live_search_with_report(
-    query: str, max_per_platform: int = 5, force_refresh: bool = False
+    query: str,
+    max_per_platform: int = 5,
+    force_refresh: bool = False,
+    category: str = "",
 ) -> tuple[int, dict]:
     """
     Quét trực tiếp sản phẩm thật trên Tiki, CellphoneS, FPT Shop, TGDĐ theo từ khóa,
@@ -188,14 +231,22 @@ def live_search_with_report(
     if len(norm_q) < 2:
         return 0, {}
 
+    target_cat = _resolve_target_category(query, category)
+    cache_key = f"{norm_q}|{target_cat}"
     now_ts = time.time()
-    cached = _RECENT_LIVE_QUERIES.get(norm_q)
+    cached = _RECENT_LIVE_QUERIES.get(cache_key)
     if not force_refresh and cached and (now_ts - cached[0] < _CACHE_TTL_SECONDS):
         return 0, {**cached[1], "from_cache": True}
 
+    def _call_tiki(q: str, limit: int):
+        try:
+            return _search_tiki(q, limit=limit, category=target_cat)
+        except TypeError:
+            return _search_tiki(q, limit)
+
     found_items: list[ProductData] = []
     platform_searchers = {
-        "Tiki": _search_tiki,
+        "Tiki": _call_tiki,
         "CellphoneS": _search_cellphones,
         "FPT Shop": _search_fptshop,
         "Thế Giới Di Động": _search_tgdd,
@@ -215,6 +266,7 @@ def live_search_with_report(
                         it
                         for it in fut.result()
                         if matches_vi_query(f"{it.name} {it.url}", query)
+                        and _is_valid_result(it.name, it.price, target_cat)
                     ]
                     platform_counts[pname] = len(items)
                     found_items.extend(items)
@@ -224,7 +276,7 @@ def live_search_with_report(
             logger.warning("Quét trực tiếp từ khóa '%s' quá 15 giây, trả về kết quả đã thu được.", query)
 
     report = {"platforms": platform_counts, "total_found": len(found_items), "from_cache": False}
-    _RECENT_LIVE_QUERIES[norm_q] = (now_ts, report)
+    _RECENT_LIVE_QUERIES[cache_key] = (now_ts, report)
 
     if not found_items:
         return 0, report
