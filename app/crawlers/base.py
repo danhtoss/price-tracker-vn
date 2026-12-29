@@ -48,6 +48,8 @@ class ProductData:
     sale_sold: Optional[int] = None
     sale_start_at: Optional[str] = None
     sale_end_at: Optional[str] = None
+    original_price: Optional[float] = None
+    sold_count: Optional[int] = None
 
 
 class BaseCrawler(ABC):
@@ -113,6 +115,27 @@ class BaseCrawler(ABC):
             return None
         value = float(digits)
         return value if value > 0 else None
+
+    @staticmethod
+    def parse_sold_count(raw_text: str | int | float | None) -> Optional[int]:
+        """Chuẩn hóa số lượng đã bán (vd: 'Đã bán 8,1k' -> 8100, '1.2k' -> 1200, 520 -> 520)."""
+        if raw_text is None:
+            return None
+        if isinstance(raw_text, (int, float)):
+            return int(raw_text) if raw_text >= 0 else None
+        text = str(raw_text).strip().lower()
+        if not text:
+            return None
+        match = re.search(r"(\d+(?:[.,]\d+)?)\s*(tr|m|k|nghìn|nghin|triệu|trieu)?", text)
+        if not match:
+            return None
+        num_str, unit = match.group(1), (match.group(2) or "")
+        if unit in ("k", "nghìn", "nghin"):
+            return int(round(float(num_str.replace(",", ".")) * 1000))
+        if unit in ("tr", "m", "triệu", "trieu"):
+            return int(round(float(num_str.replace(",", ".")) * 1_000_000))
+        digits = re.sub(r"[^\d]", "", num_str)
+        return int(digits) if digits else None
 
     @staticmethod
     def extract_json_ld(soup: BeautifulSoup) -> dict:

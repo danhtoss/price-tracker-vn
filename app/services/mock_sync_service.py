@@ -14,6 +14,7 @@ from app.utils.logger import get_logger
 logger = get_logger(__name__)
 
 DEFAULT_MOCK_STORE_URL = "http://127.0.0.1:5001"
+DEFAULT_VERCEL_MOCK_STORE_URL = "https://mock-store-vn.vercel.app"
 _sync_lock = Lock()
 _last_sync_iso: Optional[str] = None
 _recent_drops: list[dict] = []
@@ -45,14 +46,14 @@ def pop_recent_drops() -> list[dict]:
 
 
 def get_mock_store_url(base_url: Optional[str] = None) -> Optional[str]:
-    """Lấy URL MockStore (ưu tiên tham số -> MOCK_STORE_URL -> mặc định local :5001)."""
+    """Lấy URL MockStore (ưu tiên tham số -> MOCK_STORE_URL -> domain Vercel mặc định -> local :5001)."""
     if base_url and base_url.strip():
         return base_url.strip().rstrip("/")
     env_url = os.getenv("MOCK_STORE_URL", "").strip().rstrip("/")
     if env_url:
         return env_url
     if os.getenv("VERCEL"):
-        return None
+        return DEFAULT_VERCEL_MOCK_STORE_URL
     return DEFAULT_MOCK_STORE_URL
 
 
@@ -101,8 +102,8 @@ def sync_mock_changes(
             sale_end = _parse_iso_dt(item.get("sale_end_at"))
 
             product = db_session.query(Product).filter_by(url=url).first()
+            orig_price = float(item.get("original_price", new_price))
             if not product:
-                orig_price = float(item.get("original_price", new_price))
                 product = Product(
                     url=url,
                     name=item["name"],
@@ -111,6 +112,8 @@ def sync_mock_changes(
                     category=item.get("category"),
                     brand=item.get("brand"),
                     current_price=orig_price,
+                    original_price=orig_price,
+                    sold_count=sale_sold,
                     created_at=now,
                     updated_at=now,
                 )
@@ -131,12 +134,15 @@ def sync_mock_changes(
             sale_changed = (
                 product.sale_quantity != sale_qty
                 or product.sale_sold != sale_sold
+                or product.original_price != orig_price
                 or _as_utc(product.sale_start_at) != sale_start
                 or _as_utc(product.sale_end_at) != sale_end
             )
             if not price_changed and not sale_changed:
                 continue
 
+            product.original_price = orig_price
+            product.sold_count = sale_sold
             product.sale_quantity = sale_qty
             product.sale_sold = sale_sold
             product.sale_start_at = sale_start
@@ -230,6 +236,7 @@ def sync_initial_catalog(
             continue
         price = float(item["current_price"])
         sale_qty = item.get("sale_quantity")
+        sale_sold = int(item.get("sale_sold", 0)) if sale_qty is not None else None
         product = Product(
             url=url,
             name=item["name"],
@@ -238,8 +245,10 @@ def sync_initial_catalog(
             category=item.get("category"),
             brand=item.get("brand"),
             current_price=price,
+            original_price=float(item.get("original_price", price)),
+            sold_count=sale_sold,
             sale_quantity=sale_qty,
-            sale_sold=int(item.get("sale_sold", 0)) if sale_qty is not None else None,
+            sale_sold=sale_sold,
             sale_start_at=_parse_iso_dt(item.get("sale_start_at")),
             sale_end_at=_parse_iso_dt(item.get("sale_end_at")),
             created_at=now,
@@ -261,3 +270,69 @@ def sync_initial_catalog(
     db_session.commit()
     logger.info("Đã đồng bộ %s sản phẩm mới từ MockStore (:5001).", added)
     return added, None
+
+
+def sync_single_mock_product(
+    product: Product,
+    mail_config: Optional[dict] = None,
+    timeout: int = 3,
+) -> bool:
+    """Đồng bộ tức thì 1 sản phẩm từ MockStore API để cập nhật giá & số suất sale mới nhất."""
+    import re
+
+    match = re.search(r"/product/(\d+)", product.url or "")
+    if not match:
+        return False
+    mock_id = match.group(1)
+    base_url = get_mock_store_url()
+    if not base_url:
+        return False
+    try:
+        resp = requests.get(f"{base_url}/api/products/{mock_id}", timeout=timeout)
+        if resp.status_code != 200:
+            return False
+        item = resp.json()
+    except requests.RequestException:
+        return False
+
+    new_price = float(item.get("current_price") or 0)
+    if new_price <= 0:
+        return False
+
+    orig_price = float(item.get("original_price") or new_price)
+    sale_qty = item.get("sale_quantity")
+    sale_sold = int(item.get("sale_sold", 0)) if sale_qty is not None else None
+    sale_start = _parse_iso_dt(item.get("sale_start_at"))
+    sale_end = _parse_iso_dt(item.get("sale_end_at"))
+    old_price = product.current_price
+    price_changed = abs(old_price - new_price) >= 1
+    sale_changed = (
+        product.original_price != orig_price
+        or product.sale_quantity != sale_qty
+        or product.sale_sold != sale_sold
+        or _as_utc(product.sale_start_at) != sale_start
+        or _as_utc(product.sale_end_at) != sale_end
+    )
+    if not price_changed and not sale_changed:
+        return False
+
+    now = datetime.now(timezone.utc)
+    product.original_price = orig_price
+    product.sold_count = sale_sold
+    product.sale_quantity = sale_qty
+    product.sale_sold = sale_sold
+    product.sale_start_at = sale_start
+    product.sale_end_at = sale_end
+    product.updated_at = now
+    if price_changed:
+        product.current_price = new_price
+        note = (
+            f"Flash Sale MockStore — SL: {sale_qty} suất"
+            if new_price < old_price and sale_qty
+            else ("Giảm giá từ MockStore" if new_price < old_price else "Khôi phục giá MockStore")
+        )
+        db_session.add(PriceHistory(product_id=product.id, price=new_price, recorded_at=now, note=note))
+    db_session.commit()
+    if price_changed and new_price < old_price:
+        evaluate_alerts_for_product(product, mail_config=mail_config)
+    return True

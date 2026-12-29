@@ -23,6 +23,8 @@ class Product(Base):
     category: Mapped[Optional[str]] = mapped_column(String(100), nullable=True, index=True)
     brand: Mapped[Optional[str]] = mapped_column(String(100), nullable=True, index=True)
     current_price: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    original_price: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    sold_count: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     sale_quantity: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     sale_sold: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     sale_start_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
@@ -112,6 +114,27 @@ class Product(Base):
             "end_at": end_at,
             "start_iso": start_at.isoformat() if start_at else None,
             "end_iso": end_at.isoformat() if end_at else None,
+        }
+
+    def get_discount_info(self) -> dict:
+        """Tính thông tin mức giảm so với giá gốc và số lượng đã bán để hiển thị trên web."""
+        orig = self.original_price if self.original_price and self.original_price > self.current_price else None
+        if orig is None and self.price_histories:
+            max_hist = max(h.price for h in self.price_histories)
+            if max_hist > self.current_price:
+                orig = max_hist
+        is_on_sale = orig is not None and orig > self.current_price
+        discount_amount = (orig - self.current_price) if is_on_sale else 0.0
+        discount_percent = round((discount_amount / orig) * 100) if is_on_sale and orig > 0 else 0
+        sold = self.sold_count
+        if sold is None and self.sale_sold is not None and self.sale_quantity is not None:
+            sold = int(self.sale_sold)
+        return {
+            "is_on_sale": is_on_sale,
+            "original_price": orig,
+            "discount_amount": discount_amount,
+            "discount_percent": int(discount_percent),
+            "sold_count": sold,
         }
 
     def __repr__(self) -> str:

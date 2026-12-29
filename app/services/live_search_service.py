@@ -52,6 +52,10 @@ def _search_tiki(query: str, limit: int = 5) -> list[ProductData]:
             url_path = item.get("url_path") or ""
             if not name or price <= 0 or not url_path:
                 continue
+            sold_raw = item.get("quantity_sold")
+            if isinstance(sold_raw, dict):
+                sold_raw = sold_raw.get("value")
+            orig_raw = item.get("original_price") or item.get("list_price")
             results.append(
                 ProductData(
                     name=name,
@@ -59,6 +63,8 @@ def _search_tiki(query: str, limit: int = 5) -> list[ProductData]:
                     image_url=item.get("thumbnail_url"),
                     platform="Tiki",
                     url=f"https://tiki.vn/{url_path.split('?')[0].lstrip('/')}",
+                    original_price=float(orig_raw) if orig_raw and float(orig_raw) > 0 else None,
+                    sold_count=int(sold_raw) if isinstance(sold_raw, (int, float)) else None,
                 )
             )
     except Exception as exc:
@@ -243,6 +249,10 @@ def live_search_with_report(
             existing.image_url = data.image_url or existing.image_url
             existing.category = existing.category or data.category or cat
             existing.brand = existing.brand or data.brand or brand
+            if data.original_price is not None:
+                existing.original_price = data.original_price
+            if data.sold_count is not None:
+                existing.sold_count = data.sold_count
         else:
             p = Product(
                 url=data.url,
@@ -252,6 +262,8 @@ def live_search_with_report(
                 category=data.category or cat,
                 brand=data.brand or brand,
                 current_price=data.price,
+                original_price=data.original_price,
+                sold_count=data.sold_count,
                 created_at=now,
                 updated_at=now,
             )

@@ -64,6 +64,13 @@ class ShopeeCrawler(BaseCrawler):
         raw_price = data.get("price") or data.get("price_min")
         # Shopee API v4 lưu giá theo đơn vị 10^-5 VNĐ
         price = float(raw_price) / 100000.0 if isinstance(raw_price, (int, float)) and raw_price > 0 else None
+        raw_orig = data.get("price_before_discount") or data.get("price_max_before_discount")
+        original_price = (
+            float(raw_orig) / 100000.0
+            if isinstance(raw_orig, (int, float)) and raw_orig > 0
+            else None
+        )
+        sold_count = self.parse_sold_count(data.get("historical_sold") or data.get("sold"))
 
         image_hash = data.get("image")
         image_url = f"https://down-vn.img.susercontent.com/file/{image_hash}" if image_hash else None
@@ -77,6 +84,8 @@ class ShopeeCrawler(BaseCrawler):
             image_url=image_url,
             platform=self.PLATFORM_NAME,
             url=original_url,
+            original_price=original_price,
+            sold_count=sold_count,
         )
 
     def _fetch_via_html(self, url: str) -> ProductData:

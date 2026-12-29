@@ -56,6 +56,10 @@ def _ensure_product_columns(engine) -> None:
             conn.execute(text("ALTER TABLE products ADD COLUMN sale_start_at DATETIME"))
         if "sale_end_at" not in existing_cols:
             conn.execute(text("ALTER TABLE products ADD COLUMN sale_end_at DATETIME"))
+        if "original_price" not in existing_cols:
+            conn.execute(text("ALTER TABLE products ADD COLUMN original_price FLOAT"))
+        if "sold_count" not in existing_cols:
+            conn.execute(text("ALTER TABLE products ADD COLUMN sold_count INTEGER"))
 
 
 def _ensure_user_columns(engine) -> None:

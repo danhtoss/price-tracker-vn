@@ -42,9 +42,9 @@ class TikiCrawler(BaseCrawler):
     def _fetch_via_api(self, product_id: str, original_url: str) -> ProductData:
         api_endpoint = self.API_URL.format(product_id=product_id)
         try:
-            resp = self.session.get(
+            resp = requests.get(
                 api_endpoint,
-                headers={"Accept": "application/json"},
+                headers={"User-Agent": "Mozilla/5.0", "Accept": "application/json"},
                 timeout=self.timeout,
             )
             if resp.status_code in (403, 429, 503):
@@ -56,6 +56,11 @@ class TikiCrawler(BaseCrawler):
 
         name = data.get("name")
         price = self.parse_vnd_price(data.get("price"))
+        original_price = self.parse_vnd_price(data.get("original_price") or data.get("list_price"))
+        sold_raw = data.get("all_time_quantity_sold")
+        if sold_raw is None and isinstance(data.get("quantity_sold"), dict):
+            sold_raw = data["quantity_sold"].get("value")
+        sold_count = self.parse_sold_count(sold_raw)
         image_url = data.get("thumbnail_url")
         if not image_url and isinstance(data.get("images"), list) and data["images"]:
             image_url = data["images"][0].get("base_url")
@@ -69,6 +74,8 @@ class TikiCrawler(BaseCrawler):
             image_url=image_url,
             platform=self.PLATFORM_NAME,
             url=original_url,
+            original_price=original_price,
+            sold_count=sold_count,
         )
 
     def _fetch_via_html(self, url: str) -> ProductData:

@@ -20,6 +20,32 @@
         <span class="badge bg-secondary mb-2">{{ product.platform }}</span>
         <h5 class="fw-bold">{{ product.name }}</h5>
         <div class="fs-2 fw-bold text-danger my-2">{{ product.current_price|vnd }}</div>
+        {% set disc = discount if discount is defined else product.get_discount_info() %}
+        {% if disc.is_on_sale %}
+        <div class="mb-2 small">
+          <span class="text-muted text-decoration-line-through me-1">{{ disc.original_price|vnd }}</span>
+          <span class="badge bg-danger">-{{ disc.discount_percent }}%</span>
+          <div class="text-success fw-semibold mt-1">Tiết kiệm {{ disc.discount_amount|vnd }}</div>
+        </div>
+        {% endif %}
+        <div class="row g-2 text-start bg-light border rounded-3 p-2 mb-2 small">
+          <div class="col-6">
+            <div class="text-muted" style="font-size: 0.72rem;">Mức giảm hiện tại</div>
+            {% if disc.is_on_sale %}
+              <div class="fw-bold text-danger">Giảm {{ disc.discount_percent }}%</div>
+            {% else %}
+              <div class="fw-semibold text-secondary">Đang ở giá gốc</div>
+            {% endif %}
+          </div>
+          <div class="col-6 border-start">
+            <div class="text-muted" style="font-size: 0.72rem;">Số lượng đã bán</div>
+            {% if disc.sold_count is not none %}
+              <div class="fw-bold text-dark">{{ "{:,}".format(disc.sold_count).replace(",", ".") }} sản phẩm</div>
+            {% else %}
+              <div class="text-secondary">Sàn chưa công bố</div>
+            {% endif %}
+          </div>
+        </div>
         <div class="d-grid gap-2 mt-3">
           <a href="{{ product.url }}" target="_blank" rel="noopener" class="btn btn-outline-secondary btn-sm">
             <i class="bi bi-box-arrow-up-right me-1"></i>Mở trang sản phẩm gốc

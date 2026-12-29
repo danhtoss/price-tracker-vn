@@ -1,3 +1,4 @@
+import re
 from app.crawlers.base import BaseCrawler, ParseProductError, ProductData
 
 
@@ -45,10 +46,33 @@ class CellphoneSCrawler(BaseCrawler):
         if not name or price is None:
             raise ParseProductError("Không thể trích xuất tên hoặc giá sản phẩm từ CellphoneS.")
 
+        raw_html = str(soup)
+        original_price = None
+        m_root = re.search(r'\\?"root\\?"\s*:\s*\{[^{}]*\\?"value\\?"\s*:\s*(\d{5,})', raw_html)
+        if m_root:
+            cand = self.parse_vnd_price(m_root.group(1))
+            if cand and cand > price:
+                original_price = cand
+        if original_price is None:
+            for selector in (".product__price--through", ".tpt---old-price", ".box-info__box-price del"):
+                el = soup.select_one(selector)
+                if el:
+                    cand = self.parse_vnd_price(el.get_text())
+                    if cand and cand > price:
+                        original_price = cand
+                        break
+
+        sold_count = None
+        m_sold = re.search(r"Đã bán\s*([\d.,]+\s*(?:tr|m|k|nghìn|triệu)?)", soup.get_text(" ", strip=True), re.I)
+        if m_sold:
+            sold_count = self.parse_sold_count(m_sold.group(1))
+
         return ProductData(
             name=name.strip(),
             price=price,
             image_url=image_url,
             platform=self.PLATFORM_NAME,
             url=url,
+            original_price=original_price,
+            sold_count=sold_count,
         )

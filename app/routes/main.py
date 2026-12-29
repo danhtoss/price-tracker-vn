@@ -60,7 +60,11 @@ def inject_preferences_context():
             .filter_by(user_id=g.user.id, is_read=False)
             .count()
         )
-    mock_store_url = os.getenv("MOCK_STORE_URL", "").strip().rstrip("/")
+    from app.services.mock_sync_service import get_mock_store_url
+
+    mock_store_url = get_mock_store_url() or ""
+    if not os.getenv("VERCEL") and not os.getenv("MOCK_STORE_URL"):
+        mock_store_url = "http://127.0.0.1:5001"
     return {
         "modal_platforms": platforms,
         "modal_real_platforms": modal_real_platforms,
@@ -337,7 +341,30 @@ def product_detail(product_id: int):
         flash("Không tìm thấy sản phẩm.", "warning")
         return redirect(url_for("main.index"))
 
+    if not current_app.config.get("TESTING"):
+        if not is_real_product(product):
+            from app.services.mock_sync_service import sync_single_mock_product
+
+            sync_single_mock_product(product, mail_config=_get_mail_config())
+        elif product.original_price is None and product.sold_count is None:
+            try:
+                from app.crawlers import get_price
+
+                crawled = get_price(product.url)
+                changed = False
+                if crawled.original_price is not None:
+                    product.original_price = crawled.original_price
+                    changed = True
+                if crawled.sold_count is not None:
+                    product.sold_count = crawled.sold_count
+                    changed = True
+                if changed:
+                    db_session.commit()
+            except Exception:
+                pass
+
     stats = product.get_price_stats()
+    discount_info = product.get_discount_info()
     user_alert = None
     if g.user:
         user_alert = (
@@ -352,6 +379,7 @@ def product_detail(product_id: int):
         "product_detail.html",
         product=product,
         stats=stats,
+        discount=discount_info,
         user_alert=user_alert,
         similar_products=similar_products,
     )

@@ -20,7 +20,7 @@ class MockStoreCrawler(BaseCrawler):
 
     @classmethod
     def can_handle(cls, url: str) -> bool:
-        """Xử lý URL trỏ tới cổng 5001, đường dẫn /mock-store/, hoặc MOCK_STORE_URL đã cấu hình."""
+        """Xử lý URL trỏ tới cổng 5001, đường dẫn /mock-store/, MOCK_STORE_URL hoặc domain mock-store*.vercel.app."""
         clean_url = (url or "").strip()
         if clean_url.startswith("/mock-store/"):
             return True
@@ -29,7 +29,11 @@ class MockStoreCrawler(BaseCrawler):
             return True
         parsed = urlparse(clean_url)
         host = (parsed.hostname or "").lower()
-        return host in cls.DOMAINS and parsed.port == 5001
+        if host in cls.DOMAINS and parsed.port == 5001:
+            return True
+        if host == "mock-store-vn.vercel.app":
+            return True
+        return host.endswith(".vercel.app") and "mock-store" in host and "/product/" in parsed.path
 
     @staticmethod
     def extract_product_id(url: str) -> Optional[str]:
@@ -61,6 +65,8 @@ class MockStoreCrawler(BaseCrawler):
             except requests.RequestException as exc:
                 raise NetworkOrBlockedError(f"Không thể kết nối MockStore (:5001): {exc}") from exc
 
+        sale_qty = item.get("sale_quantity")
+        sale_sold = item.get("sale_sold")
         return ProductData(
             name=item["name"],
             price=float(item["current_price"]),
@@ -69,8 +75,10 @@ class MockStoreCrawler(BaseCrawler):
             url=item.get("url", url),
             category=item.get("category"),
             brand=item.get("brand"),
-            sale_quantity=item.get("sale_quantity"),
-            sale_sold=item.get("sale_sold"),
+            sale_quantity=sale_qty,
+            sale_sold=sale_sold,
             sale_start_at=item.get("sale_start_at"),
             sale_end_at=item.get("sale_end_at"),
+            original_price=float(item["original_price"]) if item.get("original_price") else None,
+            sold_count=int(sale_sold) if sale_qty is not None and sale_sold is not None else None,
         )

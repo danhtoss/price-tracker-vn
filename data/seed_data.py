@@ -31,6 +31,8 @@ SAMPLE_PRODUCTS = [
         "url": "https://tiki.vn/apple-iphone-17-pro-max-p278628866.html",
         "fallback_name": "Apple iPhone 17 Pro Max",
         "fallback_price": 33150000.0,
+        "fallback_original_price": 35990000.0,
+        "fallback_sold_count": 6450,
         "fallback_image": "https://salt.tikicdn.com/cache/280x280/ts/product/85/50/d4/92da5535f827912efd1738af616cab42.jpg",
         "platform": "Tiki",
         "history_offsets": [
@@ -44,6 +46,8 @@ SAMPLE_PRODUCTS = [
         "url": "https://www.thegioididong.com/laptop/macbook-air-13-inch-m5-16gb-512gb",
         "fallback_name": "MacBook Air 13 inch M5 16GB/512GB",
         "fallback_price": 34890000.0,
+        "fallback_original_price": 36990000.0,
+        "fallback_sold_count": 8100,
         "fallback_image": "https://cdn.tgdd.vn/Products/Images/44/363474/macbook-air-13-inch-m5-16gb-512gb-vang.jpg",
         "platform": "Thế Giới Di Động",
         "history_offsets": [
@@ -57,6 +61,8 @@ SAMPLE_PRODUCTS = [
         "url": "https://cellphones.com.vn/tai-nghe-chup-tai-sony-wh-1000xm5.html",
         "fallback_name": "Tai nghe chống ồn Sony WH-1000XM5",
         "fallback_price": 6990000.0,
+        "fallback_original_price": 7990000.0,
+        "fallback_sold_count": None,
         "fallback_image": "https://cdn2.cellphones.com.vn/insecure/rs:fill:358:358/q:90/plain/https://cellphones.com.vn/media/catalog/product/s/o/sony-wh-1000xm5-1.png",
         "platform": "CellphoneS",
         "history_offsets": [
@@ -70,6 +76,8 @@ SAMPLE_PRODUCTS = [
         "url": "https://fptshop.com.vn/dien-thoai/samsung-galaxy-s24-ultra",
         "fallback_name": "Samsung Galaxy S24 Ultra 5G 256GB",
         "fallback_price": 25990000.0,
+        "fallback_original_price": 29450000.0,
+        "fallback_sold_count": None,
         "fallback_image": "https://images.fpt.shop/unsafe/fit-in/585x390/filters:quality(90):fill(white)/fptshop.com.vn/Uploads/Originals/2024/1/18/638411675803888169_samsung-galaxy-s24-ultra-xam-1.jpg",
         "platform": "FPT Shop",
         "history_offsets": [

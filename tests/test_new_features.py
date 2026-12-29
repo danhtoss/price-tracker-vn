@@ -551,3 +551,48 @@ def test_standalone_mock_store_and_remote_mock_url(client, monkeypatch):
     )
     assert is_real_product(remote_mock) is False
     assert is_real_product(real_prod) is True
+
+
+def test_real_product_discount_and_sold_count_display(client, monkeypatch):
+    from app.crawlers.base import BaseCrawler
+    from app.services.mock_sync_service import DEFAULT_VERCEL_MOCK_STORE_URL, get_mock_store_url
+
+    # 1. Mặc định khi VERCEL=1 không set MOCK_STORE_URL vẫn tự trỏ về https://mock-store-vn.vercel.app
+    monkeypatch.setenv("VERCEL", "1")
+    monkeypatch.delenv("MOCK_STORE_URL", raising=False)
+    assert get_mock_store_url() == DEFAULT_VERCEL_MOCK_STORE_URL
+
+    # 2. parse_sold_count xử lý tốt số nguyên và chuỗi tiếng Việt
+    assert BaseCrawler.parse_sold_count("Đã bán 8,1k") == 8100
+    assert BaseCrawler.parse_sold_count("1.2k") == 1200
+    assert BaseCrawler.parse_sold_count("520") == 520
+    assert BaseCrawler.parse_sold_count("1,5tr") == 1500000
+    assert BaseCrawler.parse_sold_count(6450) == 6450
+
+    # 3. Product.get_discount_info() & giao diện trang chi tiết + trang chủ
+    p = Product(
+        url="https://tiki.vn/macbook-discount-test.html",
+        name="MacBook Pro Discount Test",
+        platform="Tiki",
+        category="Laptop",
+        brand="Apple",
+        current_price=30000000.0,
+        original_price=36000000.0,
+        sold_count=6450,
+    )
+    db_session.add(p)
+    db_session.commit()
+    info = p.get_discount_info()
+    assert info["is_on_sale"] is True
+    assert info["discount_percent"] == 17
+    assert info["discount_amount"] == 6000000.0
+    assert info["sold_count"] == 6450
+
+    detail_html = client.get(f"/products/{p.id}").get_data(as_text=True)
+    assert "-17%" in detail_html
+    assert "Tiết kiệm 6.000.000₫" in detail_html
+    assert "6.450 sản phẩm" in detail_html
+
+    home_html = client.get("/?reset=1").get_data(as_text=True)
+    assert "-17%" in home_html
+    assert "Đã bán 6.450" in home_html

@@ -45,6 +45,8 @@ def _ensure_vercel_seed() -> None:
             category=inferred_cat,
             brand=inferred_brand,
             current_price=price,
+            original_price=item.get("fallback_original_price"),
+            sold_count=item.get("fallback_sold_count"),
             created_at=now - timedelta(days=12),
             updated_at=now,
         )
@@ -78,10 +80,10 @@ def _ensure_vercel_seed() -> None:
             )
         )
     db_session.commit()
-    import os
-
-    if os.getenv("MOCK_STORE_URL", "").strip():
-        sync_initial_catalog()
+    try:
+        sync_initial_catalog(timeout=8)
+    except Exception:
+        pass
     db_session.remove()
 
 

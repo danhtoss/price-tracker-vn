@@ -16,6 +16,13 @@ def product_history(product_id: int):
     if not product:
         return jsonify({"error": "Không tìm thấy sản phẩm"}), 404
 
+    if not current_app.config.get("TESTING"):
+        from app.services.recommendation_service import is_real_product
+        from app.services.mock_sync_service import sync_single_mock_product
+
+        if not is_real_product(product):
+            sync_single_mock_product(product)
+
     labels = [format_vn_datetime(h.recorded_at, "%d/%m %H:%M") for h in product.price_histories]
     prices = [h.price for h in product.price_histories]
     notes = [h.note or "" for h in product.price_histories]
@@ -41,6 +48,7 @@ def product_history(product_id: int):
             "platform": product.platform,
             "current_price": product.current_price,
             "stats": product.get_price_stats(),
+            "discount_info": product.get_discount_info(),
             "sale_info": sale_payload,
             "labels": labels,
             "prices": prices,

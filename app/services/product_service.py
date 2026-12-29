@@ -26,6 +26,10 @@ def _apply_sale_fields(product: Product, data) -> None:
     product.sale_sold = data.sale_sold if data.sale_quantity is not None else None
     product.sale_start_at = _parse_iso_dt(data.sale_start_at)
     product.sale_end_at = _parse_iso_dt(data.sale_end_at)
+    if getattr(data, "original_price", None) is not None:
+        product.original_price = data.original_price
+    if getattr(data, "sold_count", None) is not None:
+        product.sold_count = data.sold_count
 
 
 def add_product_from_url(url: str) -> tuple[Optional[Product], Optional[str]]:

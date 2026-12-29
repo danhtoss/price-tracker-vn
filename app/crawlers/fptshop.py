@@ -1,3 +1,4 @@
+import re
 from app.crawlers.base import BaseCrawler, ParseProductError, ProductData
 
 
@@ -45,10 +46,30 @@ class FPTShopCrawler(BaseCrawler):
         if not name or price is None:
             raise ParseProductError("Không thể trích xuất tên hoặc giá sản phẩm từ FPT Shop.")
 
+        original_price = None
+        for el in soup.select(".line-through, .st-price-sub, del"):
+            cand = self.parse_vnd_price(el.get_text())
+            if cand and cand > price and cand <= price * 3:
+                original_price = cand
+                break
+        if original_price is None:
+            m_mkt = re.search(r'"marketPrice"\s*:\s*(\d{5,})', str(soup))
+            if m_mkt:
+                cand = self.parse_vnd_price(m_mkt.group(1))
+                if cand and cand > price:
+                    original_price = cand
+
+        sold_count = None
+        m_sold = re.search(r"Đã bán\s*([\d.,]+\s*(?:tr|m|k|nghìn|triệu)?)", soup.get_text(" ", strip=True), re.I)
+        if m_sold:
+            sold_count = self.parse_sold_count(m_sold.group(1))
+
         return ProductData(
             name=name.strip(),
             price=price,
             image_url=image_url,
             platform=self.PLATFORM_NAME,
             url=url,
+            original_price=original_price,
+            sold_count=sold_count,
         )
