@@ -25,7 +25,7 @@ class Config:
     else:
         _default_db = f"sqlite:///{(DATA_DIR / 'price_tracker.db').as_posix()}"
 
-    _raw_db = os.getenv("DATABASE_URL", _default_db)
+    _raw_db = (os.getenv("DATABASE_URL") or os.getenv("POSTGRES_URL") or _default_db).strip()
     if _raw_db.startswith("postgres://"):
         _raw_db = _raw_db.replace("postgres://", "postgresql://", 1)
     elif _raw_db.startswith("sqlite:///") and _raw_db != "sqlite:///:memory:":

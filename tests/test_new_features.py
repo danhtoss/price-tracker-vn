@@ -631,3 +631,74 @@ def test_live_search_filters_accessories_and_uses_category(monkeypatch):
     assert captured_params.get("category") == 8095
     assert "sort" not in captured_params
     assert [it.name for it in items] == ["Laptop Asus VivoBook 14"]
+
+
+def test_shared_state_multi_worker_pg_skip_and_batch_sync(client, tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from app.models import _ensure_product_columns, _ensure_user_columns
+    from app.models.price_history import PriceHistory
+    from app.services import mock_sync_service
+
+    # 1. Hai worker MockCatalog dùng chung state_file: không mất cập nhật & lan truyền khôi phục giá
+    shared_file = tmp_path / "sales.json"
+    cat_a = MockCatalog(state_file=shared_file)
+    cat_b = MockCatalog(state_file=shared_file)
+
+    cat_a.apply_discount(1, discount_percent=30, sale_quantity=10, duration_minutes=15)
+    cat_b.apply_discount(2, discount_percent=20, sale_quantity=5, duration_minutes=15)
+    cat_b.record_sale_purchase(1, qty=1)
+    assert cat_a.get(1).sale_sold == 1
+    assert cat_a.get(2).is_discounted is True
+
+    cat_b.restore_price(1)
+    restored_a = cat_a.get(1)
+    assert restored_a.is_discounted is False
+    assert restored_a.current_price == restored_a.original_price
+    assert cat_a.get(2).is_discounted is True
+    changed_ids = {p.id for p in cat_a.get_changes()}
+    assert {1, 2}.issubset(changed_ids)
+
+    # 2. Helper migrate SQLite tự bỏ qua khi dialect là postgresql (không chạy PRAGMA)
+    class _FakePgEngine:
+        dialect = SimpleNamespace(name="postgresql")
+
+        def begin(self):
+            raise AssertionError("Không được chạy SQLite PRAGMA trên PostgreSQL")
+
+    _ensure_product_columns(_FakePgEngine())
+    _ensure_user_columns(_FakePgEngine())
+
+    # 3. sync_initial_catalog chèn batch Product kèm PriceHistory
+    class _FakeMockResp:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {
+                "items": [
+                    {
+                        "url": "https://mock-store-vn.vercel.app/product/1",
+                        "name": "Apple Pro Max 128GB",
+                        "platform": "TechZone",
+                        "category": "Điện thoại",
+                        "brand": "Apple",
+                        "current_price": 17000000,
+                        "original_price": 18000000,
+                    },
+                    {
+                        "url": "https://mock-store-vn.vercel.app/product/2",
+                        "name": "Samsung Ultra 256GB",
+                        "platform": "MegaMart",
+                        "category": "Điện thoại",
+                        "brand": "Samsung",
+                        "current_price": 20000000,
+                        "original_price": 20000000,
+                    },
+                ]
+            }
+
+    monkeypatch.setattr(mock_sync_service.requests, "get", lambda *a, **kw: _FakeMockResp())
+    added, err = mock_sync_service.sync_initial_catalog(base_url="https://mock-store-vn.vercel.app")
+    assert err is None and added == 2
+    assert db_session.query(Product).count() == 2
+    assert db_session.query(PriceHistory).count() == 2

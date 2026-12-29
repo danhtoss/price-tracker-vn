@@ -14,6 +14,7 @@ logger = get_logger(__name__)
 def _ensure_vercel_seed() -> None:
     """Tự động nạp tài khoản demo, 4 SP thật mẫu (fallback) và kho MockStore khi chạy trên Vercel với DB trống."""
     from datetime import datetime, timedelta, timezone
+    from sqlalchemy.exc import IntegrityError
     from app.models.alert import Alert
     from app.models.price_history import PriceHistory
     from app.models.product import Product
@@ -25,65 +26,69 @@ def _ensure_vercel_seed() -> None:
     if db_session.query(Product).count() > 0:
         return
 
-    now = datetime.now(timezone.utc)
-    demo_user = db_session.query(User).filter_by(email="demo@gmail.com").first()
-    if not demo_user:
-        demo_user = User(email="demo@gmail.com", is_verified=True)
-        demo_user.set_password("123456")
-        db_session.add(demo_user)
-        db_session.flush()
+    try:
+        now = datetime.now(timezone.utc)
+        demo_user = db_session.query(User).filter_by(email="demo@gmail.com").first()
+        if not demo_user:
+            demo_user = User(email="demo@gmail.com", is_verified=True)
+            demo_user.set_password("123456")
+            db_session.add(demo_user)
+            db_session.flush()
 
-    for item in SAMPLE_PRODUCTS:
-        name = item["fallback_name"]
-        price = float(item["fallback_price"])
-        inferred_cat, inferred_brand = infer_category_and_brand(name)
-        product = Product(
-            url=item["url"],
-            name=name,
-            image_url=item["fallback_image"],
-            platform=item["platform"],
-            category=inferred_cat,
-            brand=inferred_brand,
-            current_price=price,
-            original_price=item.get("fallback_original_price"),
-            sold_count=item.get("fallback_sold_count"),
-            created_at=now - timedelta(days=12),
-            updated_at=now,
-        )
-        db_session.add(product)
-        db_session.flush()
-        for days_ago, hist_price, note in item["history_offsets"]:
+        for item in SAMPLE_PRODUCTS:
+            name = item["fallback_name"]
+            price = float(item["fallback_price"])
+            inferred_cat, inferred_brand = infer_category_and_brand(name)
+            product = Product(
+                url=item["url"],
+                name=name,
+                image_url=item["fallback_image"],
+                platform=item["platform"],
+                category=inferred_cat,
+                brand=inferred_brand,
+                current_price=price,
+                original_price=item.get("fallback_original_price"),
+                sold_count=item.get("fallback_sold_count"),
+                created_at=now - timedelta(days=12),
+                updated_at=now,
+            )
+            db_session.add(product)
+            db_session.flush()
+            for days_ago, hist_price, note in item["history_offsets"]:
+                db_session.add(
+                    PriceHistory(
+                        product_id=product.id,
+                        price=float(hist_price),
+                        recorded_at=now - timedelta(days=days_ago),
+                        note=note,
+                    )
+                )
             db_session.add(
                 PriceHistory(
                     product_id=product.id,
-                    price=float(hist_price),
-                    recorded_at=now - timedelta(days=days_ago),
-                    note=note,
+                    price=price,
+                    recorded_at=now,
+                    note="Dữ liệu khởi tạo (Vercel Demo)",
                 )
             )
-        db_session.add(
-            PriceHistory(
-                product_id=product.id,
-                price=price,
-                recorded_at=now,
-                note="Dữ liệu khởi tạo (Vercel Demo)",
+            db_session.add(
+                Alert(
+                    user_id=demo_user.id,
+                    product_id=product.id,
+                    target_price=round(price * 0.90, -3),
+                    reference_price=price,
+                    is_active=True,
+                    is_notified=False,
+                )
             )
-        )
-        db_session.add(
-            Alert(
-                user_id=demo_user.id,
-                product_id=product.id,
-                target_price=round(price * 0.90, -3),
-                reference_price=price,
-                is_active=True,
-                is_notified=False,
-            )
-        )
-    db_session.commit()
+        db_session.commit()
+    except IntegrityError:
+        db_session.rollback()
+
     try:
-        sync_initial_catalog(timeout=8)
+        sync_initial_catalog(timeout=12)
     except Exception:
-        pass
+        db_session.rollback()
     db_session.remove()
 
 

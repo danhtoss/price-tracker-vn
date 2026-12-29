@@ -1,5 +1,7 @@
+import os
 from sqlalchemy import create_engine
 from sqlalchemy.orm import DeclarativeBase, scoped_session, sessionmaker
+from sqlalchemy.pool import NullPool
 
 
 class Base(DeclarativeBase):
@@ -20,8 +22,17 @@ def init_db(database_uri: str):
         if str(db_path) != ":memory:":
             db_path.parent.mkdir(parents=True, exist_ok=True)
 
-    connect_args = {"check_same_thread": False} if database_uri.startswith("sqlite") else {}
-    _engine = create_engine(database_uri, connect_args=connect_args, future=True)
+    if database_uri.startswith("sqlite"):
+        _engine = create_engine(
+            database_uri,
+            connect_args={"check_same_thread": False},
+            future=True,
+        )
+    else:
+        engine_kwargs = {"pool_pre_ping": True, "future": True}
+        if os.getenv("VERCEL"):
+            engine_kwargs["poolclass"] = NullPool
+        _engine = create_engine(database_uri, **engine_kwargs)
     db_session.configure(bind=_engine)
 
     # Import các model để SQLAlchemy nhận diện metadata trước khi create_all
@@ -39,6 +50,8 @@ def init_db(database_uri: str):
 
 def _ensure_product_columns(engine) -> None:
     """Tự động bổ sung cột category, brand cho CSDL SQLite cũ nếu chưa có."""
+    if engine.dialect.name != "sqlite":
+        return
     from sqlalchemy import text
 
     with engine.begin() as conn:
@@ -64,6 +77,8 @@ def _ensure_product_columns(engine) -> None:
 
 def _ensure_user_columns(engine) -> None:
     """Tự động bổ sung cột xác minh Gmail cho bảng users cũ (tài khoản cũ giữ is_verified=1)."""
+    if engine.dialect.name != "sqlite":
+        return
     from sqlalchemy import text
 
     with engine.begin() as conn:

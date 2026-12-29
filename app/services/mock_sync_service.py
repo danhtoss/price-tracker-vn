@@ -254,20 +254,22 @@ def sync_initial_catalog(
             created_at=now,
             updated_at=now,
         )
-        db_session.add(product)
-        db_session.flush()
-        db_session.add(
+        product.price_histories.append(
             PriceHistory(
-                product_id=product.id,
                 price=price,
                 recorded_at=now,
                 note="Đồng bộ từ MockStore (:5001)",
             )
         )
+        db_session.add(product)
         existing_urls.add(url)
         added += 1
 
-    db_session.commit()
+    try:
+        db_session.commit()
+    except Exception:
+        db_session.rollback()
+        raise
     logger.info("Đã đồng bộ %s sản phẩm mới từ MockStore (:5001).", added)
     return added, None
 
