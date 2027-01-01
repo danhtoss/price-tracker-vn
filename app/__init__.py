@@ -11,8 +11,67 @@ from app.utils.logger import get_logger
 logger = get_logger(__name__)
 
 
+def _seed_real_catalog_snapshot() -> int:
+    """Nạp nhanh kho sản phẩm thật đa sàn (Tiki/FPT/TGDĐ/ĐMX) từ data/real_catalog_seed.json khi chưa có."""
+    from datetime import datetime, timezone
+    import json
+    from pathlib import Path
+    from sqlalchemy.exc import IntegrityError
+    from app.models.price_history import PriceHistory
+    from app.models.product import Product
+    from app.services.recommendation_service import infer_category_and_brand
+
+    seed_path = Path(__file__).resolve().parent.parent / "data" / "real_catalog_seed.json"
+    if not seed_path.exists():
+        return 0
+    try:
+        items = json.loads(seed_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return 0
+    if not isinstance(items, list) or not items:
+        return 0
+
+    existing_urls = {row[0] for row in db_session.query(Product.url).all()}
+    now = datetime.now(timezone.utc)
+    added = 0
+    for item in items:
+        url = (item.get("url") or "").strip()
+        name = (item.get("name") or "").strip()
+        price = float(item.get("price") or 0)
+        if not url or not name or price <= 0 or url in existing_urls:
+            continue
+        inferred_cat, inferred_brand = infer_category_and_brand(name)
+        product = Product(
+            url=url,
+            name=name,
+            image_url=item.get("image_url"),
+            platform=item.get("platform") or "Tiki",
+            category=item.get("category") or inferred_cat,
+            brand=item.get("brand") or inferred_brand,
+            current_price=price,
+            original_price=item.get("original_price"),
+            sold_count=item.get("sold_count"),
+            created_at=now,
+            updated_at=now,
+        )
+        product.price_histories.append(
+            PriceHistory(price=price, recorded_at=now, note="Ghi nhận giá ban đầu")
+        )
+        db_session.add(product)
+        existing_urls.add(url)
+        added += 1
+
+    if added:
+        try:
+            db_session.commit()
+        except IntegrityError:
+            db_session.rollback()
+            return 0
+    return added
+
+
 def _ensure_vercel_seed() -> None:
-    """Tự động nạp tài khoản demo, 4 SP thật mẫu (fallback) và kho MockStore khi chạy trên Vercel với DB trống."""
+    """Tự động nạp tài khoản demo, sản phẩm thật đa sàn và kho MockStore khi chạy trên Vercel."""
     from datetime import datetime, timedelta, timezone
     from sqlalchemy.exc import IntegrityError
     from app.models.alert import Alert
@@ -20,75 +79,82 @@ def _ensure_vercel_seed() -> None:
     from app.models.product import Product
     from app.models.user import User
     from app.services.mock_sync_service import sync_initial_catalog
-    from app.services.recommendation_service import infer_category_and_brand
+    from app.services.recommendation_service import MOCK_STORE_PLATFORMS, infer_category_and_brand
     from data.seed_data import SAMPLE_PRODUCTS
 
-    if db_session.query(Product).count() > 0:
-        return
+    if db_session.query(Product).count() == 0:
+        try:
+            now = datetime.now(timezone.utc)
+            demo_user = db_session.query(User).filter_by(email="demo@gmail.com").first()
+            if not demo_user:
+                demo_user = User(email="demo@gmail.com", is_verified=True)
+                demo_user.set_password("123456")
+                db_session.add(demo_user)
+                db_session.flush()
 
-    try:
-        now = datetime.now(timezone.utc)
-        demo_user = db_session.query(User).filter_by(email="demo@gmail.com").first()
-        if not demo_user:
-            demo_user = User(email="demo@gmail.com", is_verified=True)
-            demo_user.set_password("123456")
-            db_session.add(demo_user)
-            db_session.flush()
-
-        for item in SAMPLE_PRODUCTS:
-            name = item["fallback_name"]
-            price = float(item["fallback_price"])
-            inferred_cat, inferred_brand = infer_category_and_brand(name)
-            product = Product(
-                url=item["url"],
-                name=name,
-                image_url=item["fallback_image"],
-                platform=item["platform"],
-                category=inferred_cat,
-                brand=inferred_brand,
-                current_price=price,
-                original_price=item.get("fallback_original_price"),
-                sold_count=item.get("fallback_sold_count"),
-                created_at=now - timedelta(days=12),
-                updated_at=now,
-            )
-            db_session.add(product)
-            db_session.flush()
-            for days_ago, hist_price, note in item["history_offsets"]:
+            for item in SAMPLE_PRODUCTS:
+                name = item["fallback_name"]
+                price = float(item["fallback_price"])
+                inferred_cat, inferred_brand = infer_category_and_brand(name)
+                product = Product(
+                    url=item["url"],
+                    name=name,
+                    image_url=item["fallback_image"],
+                    platform=item["platform"],
+                    category=inferred_cat,
+                    brand=inferred_brand,
+                    current_price=price,
+                    original_price=item.get("fallback_original_price"),
+                    sold_count=item.get("fallback_sold_count"),
+                    created_at=now - timedelta(days=12),
+                    updated_at=now,
+                )
+                db_session.add(product)
+                db_session.flush()
+                for days_ago, hist_price, note in item["history_offsets"]:
+                    db_session.add(
+                        PriceHistory(
+                            product_id=product.id,
+                            price=float(hist_price),
+                            recorded_at=now - timedelta(days=days_ago),
+                            note=note,
+                        )
+                    )
                 db_session.add(
                     PriceHistory(
                         product_id=product.id,
-                        price=float(hist_price),
-                        recorded_at=now - timedelta(days=days_ago),
-                        note=note,
+                        price=price,
+                        recorded_at=now,
+                        note="Ghi nhận giá ban đầu",
                     )
                 )
-            db_session.add(
-                PriceHistory(
-                    product_id=product.id,
-                    price=price,
-                    recorded_at=now,
-                    note="Ghi nhận giá ban đầu",
+                db_session.add(
+                    Alert(
+                        user_id=demo_user.id,
+                        product_id=product.id,
+                        target_price=round(price * 0.90, -3),
+                        reference_price=price,
+                        is_active=True,
+                        is_notified=False,
+                    )
                 )
-            )
-            db_session.add(
-                Alert(
-                    user_id=demo_user.id,
-                    product_id=product.id,
-                    target_price=round(price * 0.90, -3),
-                    reference_price=price,
-                    is_active=True,
-                    is_notified=False,
-                )
-            )
-        db_session.commit()
-    except IntegrityError:
-        db_session.rollback()
+            db_session.commit()
+        except IntegrityError:
+            db_session.rollback()
 
-    try:
-        sync_initial_catalog(timeout=12)
-    except Exception:
-        db_session.rollback()
+    real_count = (
+        db_session.query(Product)
+        .filter(~Product.platform.in_(MOCK_STORE_PLATFORMS))
+        .count()
+    )
+    if real_count < 20:
+        _seed_real_catalog_snapshot()
+
+    if db_session.query(Product).filter(Product.platform.in_(MOCK_STORE_PLATFORMS)).count() == 0:
+        try:
+            sync_initial_catalog(timeout=12)
+        except Exception:
+            db_session.rollback()
     db_session.remove()
 
 

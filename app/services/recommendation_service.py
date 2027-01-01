@@ -6,7 +6,7 @@ from app.models.product import Product
 from app.utils.text_utils import normalize_vi
 
 _CATEGORY_KEYWORDS = {
-    "Máy tính bảng": ("may tinh bang", "ipad", "tablet", "tab s"),
+    "Máy tính bảng": ("may tinh bang", "ipad", "tablet", "tab s", "galaxy tab", "redmi pad", "xiaomi pad"),
     "Laptop": (
         "may tinh xach tay",
         "macbook",
@@ -127,6 +127,15 @@ _ACCESSORY_KEYWORDS = (
     "hop dung",
     "kinh cuong luc",
     "mieng lot",
+    "bao case",
+    "op case",
+    "case cho",
+    "nut tai nghe",
+    "dem tai",
+    "lanyard",
+    "boc tai nghe",
+    "day deo tai nghe",
+    "hop sac thay the",
 )
 
 _STOPWORDS = {"chinh", "hang", "inch", "pro", "max", "plus", "mini", "the", "and", "cho", "voi"}

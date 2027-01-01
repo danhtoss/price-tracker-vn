@@ -127,6 +127,8 @@
     {% endfor %}
     {% if live_report.from_cache %}
       <span class="text-muted">(từ bộ nhớ đệm 5 phút)</span>
+    {% elif live_report.total_found == 0 and total_count > 0 %}
+      <span class="text-muted">(hiển thị dữ liệu sản phẩm thật đã lưu trong kho)</span>
     {% endif %}
   </div>
   <a href="{{ url_for('main.index', q=search_query, category=selected_category, sort=sort_by, refresh=1) }}"

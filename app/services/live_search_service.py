@@ -28,7 +28,7 @@ _RECENT_LIVE_QUERIES: dict[str, tuple[float, dict]] = {}
 _TIKI_CATEGORY_IDS = {
     "Laptop": 8095,
     "Điện thoại": 1795,
-    "Tai nghe": 1815,
+    "Tai nghe": 1811,
     "Máy tính bảng": 1794,
     "Đồng hồ thông minh": 2657,
     "Tivi": 5015,
@@ -68,7 +68,7 @@ def _resolve_target_category(query: str, explicit_category: str = "") -> str:
 
 
 def _is_valid_result(name: str, price: float, target_category: str, query: str = "") -> bool:
-    if not is_accessory_name(query) and target_category != "Tai nghe" and is_accessory_name(name):
+    if not is_accessory_name(query) and is_accessory_name(name):
         return False
     if not target_category or target_category == "Phụ kiện":
         return True

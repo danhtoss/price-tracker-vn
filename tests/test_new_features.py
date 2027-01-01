@@ -1103,3 +1103,48 @@ def test_strict_category_recs_tiki_brand_filter_and_multi_platform_comparison(cl
     groups = build_price_comparison(many_tiki + [fpt_tv, dmx_tv])
     assert len(groups[0]["offers"]) == 10
     assert {o.platform for o in groups[0]["offers"]} == {"Tiki", "FPT Shop", "Điện Máy Xanh"}
+
+
+def test_airpods_filter_and_real_catalog_snapshot(client, monkeypatch):
+    from app import _seed_real_catalog_snapshot
+    from app.services import live_search_service
+    from app.services.recommendation_service import is_accessory_name
+
+    # 1. Chặn bao case / nút tai nghe AirPods và dùng đúng category=1811 trên Tiki
+    assert is_accessory_name("Bao Case Cho Airpods 1/ Airpods 2 silicon") is True
+    assert is_accessory_name("Nút Tai Nghe Thay Thế AirPods Pro") is True
+    assert is_accessory_name("Tai nghe Bluetooth Apple AirPods 4") is False
+    assert live_search_service._is_valid_result("Bao Case Cho Airpods 1", 99000.0, "Tai nghe", query="airpods") is False
+    assert live_search_service._is_valid_result("Tai nghe Bluetooth Apple AirPods 4", 3690000.0, "Tai nghe", query="airpods") is True
+
+    captured = {}
+
+    class _FakeTikiAirpods:
+        status_code = 200
+
+        def json(self):
+            return {
+                "data": [
+                    {"name": "Bao Case Cho Airpods 1/2", "price": 99000, "url_path": "case-p1.html"},
+                    {"name": "Nút Tai Nghe Thay Thế AirPods Pro", "price": 109000, "url_path": "tips-p2.html"},
+                    {"name": "Tai nghe Bluetooth Apple AirPods 4", "price": 3690000, "url_path": "airpods-4-p3.html"},
+                ]
+            }
+
+    def fake_get(url, params=None, headers=None, timeout=6):
+        captured.update(params or {})
+        return _FakeTikiAirpods()
+
+    monkeypatch.setattr(live_search_service.requests, "get", fake_get)
+    items = live_search_service._search_tiki("airpods", limit=5)
+    assert captured.get("category") == 1811
+    assert [it.name for it in items] == ["Tai nghe Bluetooth Apple AirPods 4"]
+
+    # 2. Snapshot data/real_catalog_seed.json nạp idempotent và không chứa phụ kiện
+    added1 = _seed_real_catalog_snapshot()
+    added2 = _seed_real_catalog_snapshot()
+    assert added1 >= 50
+    assert added2 == 0
+    all_seeded = db_session.query(Product).all()
+    assert not any(is_accessory_name(p.name) for p in all_seeded)
+    assert {p.platform for p in all_seeded} >= {"Tiki", "FPT Shop"}
