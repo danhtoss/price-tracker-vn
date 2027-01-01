@@ -178,7 +178,8 @@ def _search_fptshop(query: str, limit: int = 5) -> list[ProductData]:
         soup = BeautifulSoup(resp.text, "lxml")
         for a in soup.find_all("a", href=True):
             href = a["href"].split("?")[0]
-            if pattern.match(href) and _matches_query_slug(href, tokens):
+            candidate = href + " " + a.get_text(" ", strip=True)
+            if pattern.match(href) and (matches_vi_query(candidate, query) or _matches_query_slug(candidate, tokens)):
                 full = f"https://fptshop.com.vn{href}"
                 if full not in urls:
                     urls.append(full)
@@ -206,7 +207,8 @@ def _search_tgdd(query: str, limit: int = 5) -> list[ProductData]:
         soup = BeautifulSoup(resp.text, "lxml")
         for a in soup.find_all("a", href=True):
             href = a["href"].split("?")[0]
-            if pattern.match(href) and _matches_query_slug(href, tokens):
+            candidate = href + " " + a.get_text(" ", strip=True)
+            if pattern.match(href) and (matches_vi_query(candidate, query) or _matches_query_slug(candidate, tokens)):
                 full = f"https://www.thegioididong.com{href}"
                 if full not in urls:
                     urls.append(full)

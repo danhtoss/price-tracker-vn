@@ -361,10 +361,12 @@
   (function () {
     function formatCountdown(sec) {
       if (sec <= 0) return "Đã kết thúc";
-      const h = Math.floor(sec / 3600);
+      const d = Math.floor(sec / 86400);
+      const h = Math.floor((sec % 86400) / 3600);
       const m = Math.floor((sec % 3600) / 60);
       const s = sec % 60;
       const pad = (n) => String(n).padStart(2, "0");
+      if (d > 0) return `${d} ngày ${pad(h)}:${pad(m)}:${pad(s)}`;
       return h > 0 ? `${pad(h)}:${pad(m)}:${pad(s)}` : `${pad(m)}:${pad(s)}`;
     }
     function updateCountdowns() {

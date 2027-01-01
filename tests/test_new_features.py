@@ -702,3 +702,147 @@ def test_shared_state_multi_worker_pg_skip_and_batch_sync(client, tmp_path, monk
     assert err is None and added == 2
     assert db_session.query(Product).count() == 2
     assert db_session.query(PriceHistory).count() == 2
+
+
+def test_mock_store_multi_day_sale_duration():
+    from datetime import datetime
+    from mock_store.app import catalog as mock_catalog
+
+    def _duration_minutes(pid: int) -> float:
+        p = mock_catalog.get(pid)
+        assert p is not None and p.is_discounted is True
+        start = datetime.fromisoformat(p.sale_start_at.replace("Z", "+00:00"))
+        end = datetime.fromisoformat(p.sale_end_at.replace("Z", "+00:00"))
+        return (end - start).total_seconds() / 60.0
+
+    mock_catalog.restore_all_discounts()
+    try:
+        with mock_app.test_client() as mc:
+            # 1. Sale 3 ngày cho SP #1
+            r1 = mc.post(
+                "/admin/discount/1",
+                data={"discount_percent": "20", "sale_quantity": "10", "duration_value": "3", "duration_unit": "days"},
+                follow_redirects=False,
+            )
+            assert r1.status_code == 302
+            assert 4319 <= _duration_minutes(1) <= 4321
+
+            # 2. Sale 5 giờ cho SP #2
+            r2 = mc.post(
+                "/admin/discount/2",
+                data={"discount_percent": "15", "sale_quantity": "5", "duration_value": "5", "duration_unit": "hours"},
+                follow_redirects=False,
+            )
+            assert r2.status_code == 302
+            assert 299 <= _duration_minutes(2) <= 301
+
+            # 3. Tương thích ngược duration_minutes cũ (45 phút) cho SP #3
+            r3 = mc.post(
+                "/admin/discount/3",
+                data={"discount_percent": "10", "sale_quantity": "5", "duration_minutes": "45"},
+                follow_redirects=False,
+            )
+            assert r3.status_code == 302
+            assert 44 <= _duration_minutes(3) <= 46
+
+            # 4. Nhập sai duration_value="abc" không bị 500
+            r_bad = mc.post(
+                "/admin/discount/4",
+                data={"discount_percent": "15", "duration_value": "abc", "duration_unit": "days"},
+                follow_redirects=False,
+            )
+            assert r_bad.status_code == 302
+            assert mock_catalog.get(4).is_discounted is False
+
+            # 5. Random sale 2 ngày
+            mock_catalog.restore_all_discounts()
+            r_rand = mc.post(
+                "/admin/random-sale",
+                data={"count": "3", "min_percent": "10", "max_percent": "20", "duration_value": "2", "duration_unit": "days"},
+                follow_redirects=False,
+            )
+            assert r_rand.status_code == 302
+            discounted = [p for p in mock_catalog.products.values() if p.is_discounted]
+            assert len(discounted) == 3
+            assert all(2879 <= _duration_minutes(p.id) <= 2881 for p in discounted)
+
+            # 6. Giao diện /admin chứa đơn vị Phút/Giờ/Ngày và formatter multi-day
+            admin_html = mc.get("/admin").get_data(as_text=True)
+            assert 'name="duration_unit"' in admin_html
+            assert "ngày" in admin_html
+    finally:
+        mock_catalog.restore_all_discounts()
+
+
+def test_multi_word_search_and_category_filter_show_comparisons(client):
+    from app.utils.text_utils import matches_vi_query
+
+    # 1. Khớp từ khóa nhiều từ đảo thứ tự & từ đồng nghĩa
+    assert matches_vi_query("Sony WH-1000 (Tai nghe)", "tai nghe sony") is True
+    assert matches_vi_query("Dell Air (Laptop)", "laptop dell") is True
+    assert matches_vi_query("Apple iPhone 17 Pro Max", "dien thoai apple") is True
+    assert matches_vi_query("Apple iPhone 17 Pro Max 256GB", "iphone 256gb") is True
+    assert matches_vi_query("Máy tính bảng iPad A16 WiFi", "may tinh xach tay") is False
+
+    # 2. Tạo 1 SP thật + nhiều SP cùng tên trên nhiều sàn ảo -> vẫn hiện bảng so sánh đa sàn
+    db_session.add_all(
+        [
+            Product(
+                url="https://tiki.vn/sony-wh-1000-real.html",
+                name="Tai nghe Sony WH-1000XM5",
+                platform="Tiki",
+                category="Tai nghe",
+                brand="Sony",
+                current_price=6990000.0,
+            ),
+            Product(
+                url="http://127.0.0.1:5001/product/701",
+                name="Sony WH-1000 ANC (Tai nghe)",
+                platform="TechZone",
+                category="Tai nghe",
+                brand="Sony",
+                current_price=3200000.0,
+            ),
+            Product(
+                url="http://127.0.0.1:5001/product/702",
+                name="Sony WH-1000 ANC (Tai nghe)",
+                platform="MegaMart",
+                category="Tai nghe",
+                brand="Sony",
+                current_price=3550000.0,
+            ),
+            Product(
+                url="http://127.0.0.1:5001/product/703",
+                name="Apple Pro Max 128GB (Điện thoại)",
+                platform="TechZone",
+                category="Điện thoại",
+                brand="Apple",
+                current_price=17300000.0,
+            ),
+            Product(
+                url="http://127.0.0.1:5001/product/704",
+                name="Apple Pro Max 128GB (Điện thoại)",
+                platform="DigiStore",
+                category="Điện thoại",
+                brand="Apple",
+                current_price=18000000.0,
+            ),
+        ]
+    )
+    db_session.commit()
+
+    # Tìm "tai nghe sony" -> có cả bảng sàn thật lẫn nhóm so sánh đa sàn (TechZone vs MegaMart)
+    r_search = client.get("/?q=tai nghe sony")
+    assert r_search.status_code == 200
+    html_search = r_search.get_data(as_text=True)
+    assert "So sánh giá trên mọi nền tảng" in html_search
+    assert "Sản phẩm thật trên các sàn" in html_search
+    assert "Sony WH-1000 ANC (Tai nghe)" in html_search
+    assert "2 nhóm" in html_search
+
+    # Lọc danh mục không nhập từ khóa -> vẫn hiện bảng so sánh giá
+    r_cat = client.get("/?category=Điện thoại")
+    assert r_cat.status_code == 200
+    html_cat = r_cat.get_data(as_text=True)
+    assert "So sánh giá trên mọi nền tảng — Điện thoại" in html_cat
+    assert "Apple Pro Max 128GB (Điện thoại)" in html_cat

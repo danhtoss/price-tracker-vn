@@ -19,14 +19,19 @@ def normalize_vi(text: str) -> str:
 
 
 def matches_vi_query(haystack: str, query: str) -> bool:
-    """Khớp từ khóa không dấu, hỗ trợ từ đồng nghĩa tiếng Việt (vd: máy tính -> laptop)."""
+    """Khớp từ khóa không dấu, đảo thứ tự từ, hỗ trợ từ đồng nghĩa tiếng Việt (vd: tai nghe sony, máy tính -> laptop)."""
     norm_h = normalize_vi(haystack)
     norm_q = normalize_vi(query)
     if not norm_q:
         return True
     if norm_q in norm_h:
         return True
-    for key, syns in _SEARCH_SYNONYMS.items():
+    for key, syns in sorted(_SEARCH_SYNONYMS.items(), key=lambda kv: len(kv[0]), reverse=True):
         if key in norm_q:
-            return any(s in norm_h for s in syns)
+            key_matched = (key in norm_h) or any(s in norm_h for s in syns)
+            rest_tokens = [t for t in norm_q.replace(key, " ").split() if len(t) >= 2]
+            return key_matched and all(t in norm_h for t in rest_tokens)
+    tokens = [t for t in norm_q.split() if len(t) >= 2]
+    if len(tokens) >= 2:
+        return all(tok in norm_h for tok in tokens)
     return False

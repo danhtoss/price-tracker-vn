@@ -186,7 +186,8 @@ def index():
             for p in ordered_query.all()
             if matches_vi_query(f"{p.name} {p.category or ''} {p.brand or ''}", search_query)
         ]
-        # Khi tìm kiếm không chọn riêng cửa hàng MockStore, ưu tiên chỉ hiện sản phẩm thật từ các sàn
+        all_matched = list(matched)
+        # Khi tìm kiếm không chọn riêng cửa hàng MockStore, ưu tiên chỉ hiện sản phẩm thật ở danh sách thẻ
         if not selected_platforms:
             real_matched = [p for p in matched if is_real_product(p)]
             if real_matched:
@@ -202,13 +203,16 @@ def index():
                     -(p.updated_at.timestamp() if p.updated_at else 0),
                 )
             )
-        comparison_groups = build_price_comparison(matched)
+        comparison_groups = build_price_comparison(all_matched)
         total_count = len(matched)
         total_pages = max(1, math.ceil(total_count / PER_PAGE))
         page = min(page, total_pages)
         products = matched[(page - 1) * PER_PAGE : page * PER_PAGE]
     else:
-        comparison_groups = []
+        if has_explicit_filter and request.args.get("reset") != "1" and (selected_categories or selected_platforms):
+            comparison_groups = build_price_comparison(ordered_query.limit(200).all())
+        else:
+            comparison_groups = []
         total_count = query.count()
         total_pages = max(1, math.ceil(total_count / PER_PAGE))
         page = min(page, total_pages)
