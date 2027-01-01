@@ -24,6 +24,19 @@ _CATEGORY_KEYWORDS = {
         "aspire",
         "rimbook",
         "gaming a16",
+        "asus tuf",
+        "tuf gaming",
+        "rog strix",
+        "rog flow",
+        "acer nitro",
+        "predator",
+        "lenovo loq",
+        "msi katana",
+        "dell xps",
+        "latitude",
+        "pavilion",
+        "probook",
+        "elitebook",
     ),
     "Điện thoại": ("dien thoai", "iphone", "galaxy", "phone", "redmi", "xiaomi", "oppo", "pixel", "spark", "izi", "tecno", "masstel"),
     "Tai nghe": ("tai nghe", "headphone", "airpods", "wh-1000", "earbuds", "buds"),
@@ -84,6 +97,36 @@ _ACCESSORY_KEYWORDS = (
     "keo tu dinh",
     "phu kien",
     "dan man hinh",
+    "sac danh cho",
+    "sac laptop",
+    "sac cho laptop",
+    "bo sac",
+    "day sac",
+    "dieu khien",
+    "remote",
+    "gia treo",
+    "khung treo",
+    "chan de",
+    "chuot bay",
+    "vo boc",
+    "bao silicon",
+    "day nguon",
+    "cap hdmi",
+    "day hdmi",
+    "tv box",
+    "de sac",
+    "dock sac",
+    "day deo",
+    "pin sac",
+    "bo thu phat",
+    "ang ten",
+    "anten",
+    "khay sim",
+    "ngoi but",
+    "tui dung",
+    "hop dung",
+    "kinh cuong luc",
+    "mieng lot",
 )
 
 _STOPWORDS = {"chinh", "hang", "inch", "pro", "max", "plus", "mini", "the", "and", "cho", "voi"}
@@ -241,6 +284,10 @@ def recommend_for_preferences(
         all_products = [p for p in all_products if is_real_product(p)]
     if excluded:
         all_products = [p for p in all_products if p.id not in excluded]
+    if not is_accessory_name(keyword) and "Phụ kiện" not in categories:
+        all_products = [
+            p for p in all_products if not is_accessory_name(p.name) and p.category != "Phụ kiện"
+        ]
     if not all_products:
         return []
 

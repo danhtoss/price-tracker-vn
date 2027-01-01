@@ -846,3 +846,175 @@ def test_multi_word_search_and_category_filter_show_comparisons(client):
     html_cat = r_cat.get_data(as_text=True)
     assert "So sánh giá trên mọi nền tảng — Điện thoại" in html_cat
     assert "Apple Pro Max 128GB (Điện thoại)" in html_cat
+
+
+def test_fpt_tgdd_direct_search_charger_filter_and_no_empty_cache(monkeypatch):
+    from app.services import live_search_service
+    from app.services.recommendation_service import infer_category_and_brand, is_accessory_name
+
+    # 1. Nhận diện laptop gaming & chặn sạc laptop dù không chọn danh mục
+    assert infer_category_and_brand("asus tuf") == ("Laptop", "Asus")
+    charger_name = "Sạc dành cho Laptop ASUS TUF Gaming FX705GM 120W"
+    assert is_accessory_name(charger_name) is True
+    assert live_search_service._is_valid_result(charger_name, 490000.0, "", query="asus tuf") is False
+    assert live_search_service._is_valid_result(
+        "Asus TUF Gaming A15 FA506NCQ", 27390000.0, "", query="asus tuf"
+    ) is True
+
+    # 2. _search_fptshop parse JSON search API
+    class _FakeFptResp:
+        status_code = 200
+
+        def json(self):
+            return {
+                "items": [
+                    {
+                        "displayName": "Asus TUF Gaming 16 FX610JH",
+                        "slug": "may-tinh-xach-tay/asus-tuf-gaming-16-fx610jh",
+                        "currentPrice": 40586000,
+                        "originalPrice": 48990000,
+                        "image": {"src": "https://cdn2.fptshop.com.vn/tuf.png"},
+                        "sold": {"totalQuantity": 29},
+                    }
+                ]
+            }
+
+    monkeypatch.setattr(live_search_service.requests, "post", lambda *a, **kw: _FakeFptResp())
+    fpt_items = live_search_service._search_fptshop("asus tuf", limit=5)
+    assert len(fpt_items) == 1
+    assert fpt_items[0].price == 40586000.0
+    assert fpt_items[0].original_price == 48990000.0
+    assert fpt_items[0].sold_count == 29
+    assert fpt_items[0].url == "https://fptshop.com.vn/may-tinh-xach-tay/asus-tuf-gaming-16-fx610jh"
+
+    # 3. _search_tgdd parse trực tiếp thẻ sản phẩm từ HTML kết quả tìm kiếm
+    tgdd_html = """
+    <div>
+      <a href="/laptop/asus-tuf-a15">
+        <img alt="Asus TUF Gaming A15 FA506NCQ" src="https://cdn.tgdd.vn/tuf.jpg"/>
+      </a>
+      <div>
+        <a href="/laptop/asus-tuf-a15" title="Asus TUF Gaming A15 FA506NCQ">Asus TUF Gaming A15 FA506NCQ</a>
+        <a href="/laptop/asus-tuf-a15"><span>27.390.000đ</span></a>
+        <a href="/laptop/asus-tuf-a15"><del>30.490.000đ</del><span>-10%</span></a>
+        <a href="/laptop/asus-tuf-a15"><span>Đã bán 3k</span></a>
+      </div>
+    </div>
+    """
+
+    class _FakeTgddResp:
+        status_code = 200
+        text = tgdd_html
+
+    monkeypatch.setattr(live_search_service.requests, "get", lambda *a, **kw: _FakeTgddResp())
+    tgdd_items = live_search_service._search_tgdd("asus tuf", limit=5)
+    assert len(tgdd_items) == 1
+    assert tgdd_items[0].name == "Asus TUF Gaming A15 FA506NCQ"
+    assert tgdd_items[0].price == 27390000.0
+    assert tgdd_items[0].original_price == 30490000.0
+    assert tgdd_items[0].sold_count == 3000
+
+    # 4. Kết quả 0 SP KHÔNG được cache 5 phút
+    live_search_service._RECENT_LIVE_QUERIES.clear()
+    calls = {"n": 0}
+
+    def empty_search(q, limit=5, category=""):
+        calls["n"] += 1
+        return []
+
+    monkeypatch.setattr(live_search_service, "_search_tiki", empty_search)
+    monkeypatch.setattr(live_search_service, "_search_cellphones", empty_search)
+    monkeypatch.setattr(live_search_service, "_search_fptshop", empty_search)
+    monkeypatch.setattr(live_search_service, "_search_tgdd", empty_search)
+    _, rep1 = live_search_service.live_search_with_report("khongtontai123")
+    _, rep2 = live_search_service.live_search_with_report("khongtontai123")
+    assert rep1["from_cache"] is False
+    assert rep2["from_cache"] is False
+    assert calls["n"] == 8
+
+
+def test_tv_search_blocks_remotes_and_filters_price_outliers(client, monkeypatch):
+    from app.crawlers.base import ProductData
+    from app.services import live_search_service
+    from app.services.recommendation_service import is_accessory_name
+
+    # 1. Điều khiển tivi / giá treo phải bị nhận diện là phụ kiện
+    assert is_accessory_name("Điều khiển tivi Sony giọng nói RMF-TX520P") is True
+    assert is_accessory_name("Giá treo tivi Sony 43-65 inch xoay góc") is True
+    assert is_accessory_name("Google Tivi Sony 4K 55 inch K-55S30") is False
+
+    # 2. _filter_price_outliers loại bỏ hàng rẻ (< 20% trung vị) trước khi sort theo giá
+    mixed = [
+        ProductData(name="Tivi Sony A", price=12_000_000, image_url=None, platform="Tiki", url="https://tiki.vn/a"),
+        ProductData(name="Tivi Sony B", price=15_000_000, image_url=None, platform="Tiki", url="https://tiki.vn/b"),
+        ProductData(name="Tivi Sony C", price=18_000_000, image_url=None, platform="Tiki", url="https://tiki.vn/c"),
+        ProductData(name="Tivi Sony D", price=22_000_000, image_url=None, platform="Tiki", url="https://tiki.vn/d"),
+        ProductData(name="Nắp lưng Sony", price=120_000, image_url=None, platform="Tiki", url="https://tiki.vn/e"),
+    ]
+    kept = live_search_service._filter_price_outliers(mixed)
+    assert [x.name for x in kept] == ["Tivi Sony A", "Tivi Sony B", "Tivi Sony C", "Tivi Sony D"]
+
+    # 3. _search_tiki("tivi sony") dùng category=5015 và loại bỏ điều khiển
+    captured = {}
+
+    class _FakeTikiTv:
+        status_code = 200
+
+        def json(self):
+            return {
+                "data": [
+                    {"name": "Điều khiển tivi Sony RMF-TX520P", "price": 150000, "url_path": "remote-p1.html"},
+                    {"name": "Google Tivi Sony 4K 43 inch K-43S30", "price": 12151000, "url_path": "tv-43-p2.html"},
+                    {"name": "Google Tivi Sony 4K 55 inch K-55S30", "price": 14366000, "url_path": "tv-55-p3.html"},
+                ]
+            }
+
+    def fake_get(url, params=None, headers=None, timeout=6):
+        captured.update(params or {})
+        return _FakeTikiTv()
+
+    monkeypatch.setattr(live_search_service.requests, "get", fake_get)
+    tv_items = live_search_service._search_tiki("tivi sony", limit=5)
+    assert captured.get("category") == 5015
+    assert [it.name for it in tv_items] == [
+        "Google Tivi Sony 4K 43 inch K-43S30",
+        "Google Tivi Sony 4K 55 inch K-55S30",
+    ]
+
+    # 4. Route /?q=tivi+sony tự loại bỏ điều khiển đã lưu trong CSDL và hiện đúng tivi thật
+    db_session.add_all(
+        [
+            Product(
+                url="https://tiki.vn/dieu-khien-sony-old.html",
+                name="Điều khiển tivi Sony RMF-TX520P",
+                platform="Tiki",
+                category="Phụ kiện",
+                brand="Sony",
+                current_price=150000.0,
+            ),
+            Product(
+                url="https://tiki.vn/tivi-sony-k43s30.html",
+                name="Google Tivi Sony 4K 43 inch K-43S30",
+                platform="Tiki",
+                category="Tivi",
+                brand="Sony",
+                current_price=12151000.0,
+            ),
+            Product(
+                url="https://fptshop.com.vn/tivi/sony-google-tivi-k-s30",
+                name="Sony Google Tivi K S30",
+                platform="FPT Shop",
+                category="Tivi",
+                brand="Sony",
+                current_price=17990000.0,
+            ),
+        ]
+    )
+    db_session.commit()
+
+    resp = client.get("/?q=tivi+sony")
+    html = resp.get_data(as_text=True)
+    assert "Google Tivi Sony 4K 43 inch K-43S30" in html
+    assert "Sony Google Tivi K S30" in html
+    assert "Điều khiển tivi Sony RMF-TX520P" not in html
+    assert "So sánh giá trên mọi nền tảng" in html

@@ -14,10 +14,13 @@ from app.services.product_service import (
 )
 from app.services.recommendation_service import (
     build_price_comparison,
+    infer_category_and_brand,
+    is_accessory_name,
     is_real_product,
     recommend_for_preferences,
     recommend_for_product,
 )
+from app.services.live_search_service import _MIN_PRICE_BY_CATEGORY
 from app.utils.text_utils import matches_vi_query, normalize_vi
 
 main_bp = Blueprint("main", __name__)
@@ -186,6 +189,17 @@ def index():
             for p in ordered_query.all()
             if matches_vi_query(f"{p.name} {p.category or ''} {p.brand or ''}", search_query)
         ]
+        # Loại bỏ phụ kiện & sản phẩm sai phân khúc/giá rác khi người dùng không chủ động tìm phụ kiện
+        if not is_accessory_name(search_query) and selected_category != "Phụ kiện":
+            query_cat = selected_category or infer_category_and_brand(search_query)[0] or ""
+            min_cat_price = _MIN_PRICE_BY_CATEGORY.get(query_cat, 0.0)
+            matched = [
+                p
+                for p in matched
+                if not is_accessory_name(p.name)
+                and (min_cat_price <= 0 or p.current_price >= min_cat_price)
+                and (not query_cat or not p.category or p.category == query_cat)
+            ]
         all_matched = list(matched)
         # Khi tìm kiếm không chọn riêng cửa hàng MockStore, ưu tiên chỉ hiện sản phẩm thật ở danh sách thẻ
         if not selected_platforms:
