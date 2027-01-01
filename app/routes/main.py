@@ -77,6 +77,7 @@ def inject_preferences_context():
         "user_notifications": user_notifications,
         "unread_notification_count": unread_notification_count,
         "mock_store_url": mock_store_url,
+        "is_vercel": bool(os.getenv("VERCEL")),
     }
 
 
@@ -145,6 +146,14 @@ def index():
     page = max(1, request.args.get("page", 1, type=int))
     sort_by = request.args.get("sort", "newest").strip()
     show_mock = session.get("show_mock", True)
+
+    if show_mock and not current_app.config.get("TESTING"):
+        try:
+            from app.services.mock_sync_service import sync_mock_changes
+
+            sync_mock_changes(mail_config=_get_mail_config(), timeout=2)
+        except Exception:
+            pass
 
     mock_url_filter = or_(
         Product.platform.in_(MOCK_STORE_PLATFORMS),

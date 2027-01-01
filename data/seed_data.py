@@ -63,7 +63,7 @@ SAMPLE_PRODUCTS = [
         "fallback_price": 6990000.0,
         "fallback_original_price": 7990000.0,
         "fallback_sold_count": None,
-        "fallback_image": "https://cdn2.cellphones.com.vn/insecure/rs:fill:358:358/q:90/plain/https://cellphones.com.vn/media/catalog/product/s/o/sony-wh-1000xm5-1.png",
+        "fallback_image": "https://salt.tikicdn.com/cache/280x280/ts/product/8d/49/0a/633cce232a85a539eb6f9b54e1ba47a8.jpg",
         "platform": "CellphoneS",
         "history_offsets": [
             (9, 7990000, "Giá niêm yết"),
@@ -78,7 +78,7 @@ SAMPLE_PRODUCTS = [
         "fallback_price": 25990000.0,
         "fallback_original_price": 29450000.0,
         "fallback_sold_count": None,
-        "fallback_image": "https://images.fpt.shop/unsafe/fit-in/585x390/filters:quality(90):fill(white)/fptshop.com.vn/Uploads/Originals/2024/1/18/638411675803888169_samsung-galaxy-s24-ultra-xam-1.jpg",
+        "fallback_image": "https://cdn2.fptshop.com.vn/unsafe/samsung_galaxy_s24_ultra_dd_c4cff3f16c.png",
         "platform": "FPT Shop",
         "history_offsets": [
             (11, 28990000, "Giá mở bán"),

@@ -1,5 +1,6 @@
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
+import os
 import re
 import time
 import requests
@@ -425,14 +426,18 @@ def live_search_with_report(
         "Thế Giới Di Động": _search_tgdd,
     }
     platform_counts = {name: 0 for name in platform_searchers}
+    is_vercel = bool(os.getenv("VERCEL"))
+    # Trên Vercel, FPT/TGDĐ/CellphoneS bị WAF chặn IP cloud gây treo 15s; chỉ quét Tiki live (dữ liệu 3 sàn kia lấy từ kho Postgres)
+    active_searchers = {"Tiki": _call_tiki} if is_vercel else platform_searchers
+    wait_timeout = 5 if is_vercel else 15
 
-    with ThreadPoolExecutor(max_workers=4) as pool:
+    with ThreadPoolExecutor(max_workers=len(active_searchers)) as pool:
         futures = {
             pool.submit(fn, query, max_per_platform): name
-            for name, fn in platform_searchers.items()
+            for name, fn in active_searchers.items()
         }
         try:
-            for fut in as_completed(futures, timeout=15):
+            for fut in as_completed(futures, timeout=wait_timeout):
                 pname = futures[fut]
                 try:
                     items = [
@@ -446,7 +451,7 @@ def live_search_with_report(
                 except Exception:
                     continue
         except TimeoutError:
-            logger.warning("Quét trực tiếp từ khóa '%s' quá 15 giây, trả về kết quả đã thu được.", query)
+            logger.warning("Quét trực tiếp từ khóa '%s' quá %s giây, trả về kết quả đã thu được.", query, wait_timeout)
 
     report = {"platforms": platform_counts, "total_found": len(found_items), "from_cache": False}
     if found_items:

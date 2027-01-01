@@ -105,8 +105,17 @@ def login():
             flash(f"Tài khoản chưa xác minh Gmail. {msg}", "warning" if sent else "danger")
             return redirect(url_for("auth.verify_email"))
 
+        saved_prefs_done = session.get("preferences_done")
+        saved_prefs = session.get("preferences")
+        saved_show_mock = session.get("show_mock")
         session.clear()
         session["user_id"] = user.id
+        if saved_prefs_done is not None:
+            session["preferences_done"] = saved_prefs_done
+        if saved_prefs is not None:
+            session["preferences"] = saved_prefs
+        if saved_show_mock is not None:
+            session["show_mock"] = saved_show_mock
         flash(f"Chào mừng {user.email} quay trở lại!", "success")
         return redirect(url_for("main.index"))
 

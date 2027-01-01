@@ -150,6 +150,21 @@ def _ensure_vercel_seed() -> None:
     if real_count < 20:
         _seed_real_catalog_snapshot()
 
+    # Sửa tự động 2 URL ảnh mẫu cũ bị 403/404 nếu DB đã tồn tại từ bản trước
+    repaired = False
+    for sample in SAMPLE_PRODUCTS:
+        prod = db_session.query(Product).filter_by(url=sample["url"]).first()
+        if prod and prod.image_url and (
+            "images.fpt.shop/" in prod.image_url or "sony-wh-1000xm5-1.png" in prod.image_url
+        ):
+            prod.image_url = sample["fallback_image"]
+            repaired = True
+    if repaired:
+        try:
+            db_session.commit()
+        except Exception:
+            db_session.rollback()
+
     if db_session.query(Product).filter(Product.platform.in_(MOCK_STORE_PLATFORMS)).count() == 0:
         try:
             sync_initial_catalog(timeout=12)

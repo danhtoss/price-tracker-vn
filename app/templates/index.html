@@ -88,7 +88,7 @@
         {% if mock_platforms %}
         <div class="d-flex flex-wrap gap-2 align-items-center">
           <span class="badge bg-secondary-subtle text-dark border border-secondary-subtle px-2 py-1 text-nowrap">
-            <i class="bi bi-shop me-1"></i>Sàn ảo (:5001)
+            <i class="bi bi-shop me-1"></i>Sàn ảo{% if not is_vercel %} (:5001){% endif %}
           </span>
           {% for p in mock_platforms %}
           <div class="form-check form-check-inline m-0">
@@ -280,13 +280,13 @@
     <form method="post" action="{{ url_for('main.toggle_mock_store') }}">
       <input type="hidden" name="next" value="{{ request.full_path.rstrip('?') }}">
       <button type="submit" class="btn btn-sm fw-semibold {{ 'btn-success' if show_mock else 'btn-outline-secondary' }}">
-        <i class="bi {{ 'bi-eye-fill' if show_mock else 'bi-eye-slash' }} me-1"></i>{{ 'Đang hiện SP ảo (:5001)' if show_mock else 'Đang ẩn SP ảo (:5001)' }}
+        <i class="bi {{ 'bi-eye-fill' if show_mock else 'bi-eye-slash' }} me-1"></i>{% if is_vercel %}{{ 'Đang hiện SP ảo' if show_mock else 'Đang ẩn SP ảo' }}{% else %}{{ 'Đang hiện SP ảo (:5001)' if show_mock else 'Đang ẩn SP ảo (:5001)' }}{% endif %}
       </button>
     </form>
     {% if show_mock %}
     <form method="post" action="{{ url_for('main.import_mock_store') }}">
       <button type="submit" class="btn btn-outline-dark btn-sm fw-semibold">
-        <i class="bi bi-cloud-download me-1"></i>Đồng bộ 1.000 SP MockStore (:5001)
+        <i class="bi bi-cloud-download me-1"></i>Đồng bộ 1.000 SP MockStore{% if not is_vercel %} (:5001){% endif %}
       </button>
     </form>
     {% endif %}

@@ -129,6 +129,14 @@ def test_recommendation_scoring(client):
     assert any("Rẻ hơn ở MegaMart" in r for r in recs[0]["reasons"])
 
 
+def _login_mock_admin(mc, username: str = "admin", password: str = "danh@2026"):
+    return mc.post(
+        "/admin/login",
+        data={"username": username, "password": password},
+        follow_redirects=False,
+    )
+
+
 def test_mock_store_catalog_and_crawler():
     cat = MockCatalog()
     assert len(cat.products) == 1000
@@ -149,6 +157,8 @@ def test_mock_store_catalog_and_crawler():
 
     with mock_app.test_client() as mc:
         assert mc.get("/").status_code == 200
+        assert mc.get("/admin").status_code == 302
+        _login_mock_admin(mc)
         assert mc.get("/admin").status_code == 200
         assert mc.get("/svg/1.svg").status_code == 200
         assert mc.get("/api/products/1").get_json()["id"] == 1
@@ -241,6 +251,7 @@ def test_review_fixes_timeout_multicat_garmin_and_mock_discount(client, monkeypa
 
     # 4. Nhập chữ vào /admin/discount trên MockStore không bị lỗi 500
     with mock_app.test_client() as mc:
+        _login_mock_admin(mc)
         resp = mc.post("/admin/discount/1", data={"discount_percent": "abc"}, follow_redirects=False)
         assert resp.status_code == 302
 
@@ -506,6 +517,7 @@ def test_mock_store_random_bulk_flash_sale():
 
     live_catalog.restore_all_discounts()
     with mock_app.test_client() as mc:
+        _login_mock_admin(mc)
         r = mc.post(
             "/admin/random-sale",
             data={"count": "5", "min_percent": "10", "max_percent": "25", "duration_minutes": "20"},
@@ -718,6 +730,7 @@ def test_mock_store_multi_day_sale_duration():
     mock_catalog.restore_all_discounts()
     try:
         with mock_app.test_client() as mc:
+            _login_mock_admin(mc)
             # 1. Sale 3 ngày cho SP #1
             r1 = mc.post(
                 "/admin/discount/1",
@@ -1148,3 +1161,104 @@ def test_airpods_filter_and_real_catalog_snapshot(client, monkeypatch):
     all_seeded = db_session.query(Product).all()
     assert not any(is_accessory_name(p.name) for p in all_seeded)
     assert {p.platform for p in all_seeded} >= {"Tiki", "FPT Shop"}
+
+
+def test_mock_store_admin_auth_blocks_guests():
+    from mock_store.app import catalog as mock_catalog
+
+    mock_catalog.restore_all_discounts()
+    try:
+        with mock_app.test_client() as mc:
+            # Khách chưa đăng nhập bị chuyển về /admin/login và không thể kích hoạt/khôi phục sale
+            r_get = mc.get("/admin", follow_redirects=False)
+            assert r_get.status_code == 302 and "/admin/login" in r_get.headers["Location"]
+
+            for path, payload in (
+                ("/admin/discount/1", {"discount_percent": "30"}),
+                ("/admin/random-sale", {"count": "5"}),
+                ("/admin/restore/1", {}),
+                ("/admin/restore-all", {}),
+            ):
+                r_post = mc.post(path, data=payload, follow_redirects=False)
+                assert r_post.status_code == 302 and "/admin/login" in r_post.headers["Location"]
+            assert mock_catalog.count_discounted() == 0
+
+            # Sai mật khẩu -> 401 và vẫn bị chặn
+            r_bad = _login_mock_admin(mc, password="wrong-password")
+            assert r_bad.status_code == 401
+            assert mc.get("/admin", follow_redirects=False).status_code == 302
+
+            # Đúng mật khẩu -> truy cập /admin & kích hoạt sale thành công
+            r_ok = _login_mock_admin(mc)
+            assert r_ok.status_code == 302
+            assert mc.get("/admin").status_code == 200
+            mc.post("/admin/discount/1", data={"discount_percent": "20"}, follow_redirects=False)
+            assert mock_catalog.get(1).is_discounted is True
+
+            # Đăng xuất -> chặn lại ngay
+            r_out = mc.post("/admin/logout", follow_redirects=False)
+            assert r_out.status_code == 302
+            assert mc.get("/admin", follow_redirects=False).status_code == 302
+    finally:
+        mock_catalog.restore_all_discounts()
+
+
+def test_svg_no_db_login_preserves_prefs_and_vercel_fast_search(client, monkeypatch):
+    from app.models.user import User
+    from app.services import live_search_service
+    from mock_store.app import catalog as mock_catalog
+
+    # 1. /svg/1.svg không gọi _load_state() (tránh mở 24 kết nối Postgres song song) và có Cache-Control
+    def _fail_load():
+        raise AssertionError("Không được gọi DB _load_state() khi vẽ ảnh SVG tĩnh")
+
+    monkeypatch.setattr(mock_catalog, "_load_state", _fail_load)
+    with mock_app.test_client() as mc:
+        r_svg = mc.get("/svg/1.svg")
+        assert r_svg.status_code == 200
+        assert "max-age=86400" in r_svg.headers.get("Cache-Control", "")
+
+    # 2. Đăng nhập giữ nguyên session preferences_done / show_mock (không bật lại Modal sở thích)
+    u = User(email="prefs_test@gmail.com", is_verified=True)
+    u.set_password("secret123")
+    db_session.add(u)
+    db_session.commit()
+
+    client.post("/preferences/skip")
+    client.post("/mock-sync/toggle")  # show_mock -> False
+    r_login = client.post(
+        "/login",
+        data={"email": "prefs_test@gmail.com", "password": "secret123"},
+        follow_redirects=False,
+    )
+    assert r_login.status_code == 302
+    with client.session_transaction() as sess:
+        assert sess.get("preferences_done") is True
+        assert sess.get("show_mock") is False
+
+    # 3. Trên Vercel (VERCEL=1), live_search_with_report chỉ gọi Tiki (bỏ qua 3 sàn bị WAF chặn)
+    live_search_service._RECENT_LIVE_QUERIES.clear()
+    called = []
+    monkeypatch.setenv("VERCEL", "1")
+    monkeypatch.setattr(
+        live_search_service,
+        "_search_tiki",
+        lambda q, limit=5, category="": called.append("Tiki") or [],
+    )
+    monkeypatch.setattr(
+        live_search_service,
+        "_search_fptshop",
+        lambda q, limit=5: called.append("FPT Shop") or [],
+    )
+    monkeypatch.setattr(
+        live_search_service,
+        "_search_tgdd",
+        lambda q, limit=5: called.append("TGDD") or [],
+    )
+    monkeypatch.setattr(
+        live_search_service,
+        "_search_cellphones",
+        lambda q, limit=5: called.append("CellphoneS") or [],
+    )
+    live_search_service.live_search_with_report("macbook")
+    assert called == ["Tiki"]
