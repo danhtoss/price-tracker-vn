@@ -125,7 +125,7 @@ def sync_mock_changes(
                             product_id=product.id,
                             price=orig_price,
                             recorded_at=now,
-                            note="Giá gốc MockStore (:5001)",
+                            note="Giá gốc MockStore",
                         )
                     )
 
@@ -162,7 +162,7 @@ def sync_mock_changes(
                 if sale_end is not None:
                     parts.append(f"đến {format_vn_datetime(sale_end, '%H:%M %d/%m')}")
                 detail = f" — {', '.join(parts)}" if parts else ""
-                note = f"Flash Sale MockStore (:5001){detail}"
+                note = f"Flash Sale MockStore{detail}"
             else:
                 note = "Khôi phục giá MockStore"
 
@@ -258,7 +258,7 @@ def sync_initial_catalog(
             PriceHistory(
                 price=price,
                 recorded_at=now,
-                note="Đồng bộ từ MockStore (:5001)",
+                note="Đồng bộ từ MockStore",
             )
         )
         db_session.add(product)

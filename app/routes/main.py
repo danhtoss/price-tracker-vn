@@ -151,7 +151,7 @@ def index():
         try:
             from app.services.mock_sync_service import sync_mock_changes
 
-            sync_mock_changes(mail_config=_get_mail_config(), timeout=2)
+            sync_mock_changes(mail_config=_get_mail_config(), timeout=4)
         except Exception:
             pass
 

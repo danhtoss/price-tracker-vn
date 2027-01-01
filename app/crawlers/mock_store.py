@@ -63,7 +63,7 @@ class MockStoreCrawler(BaseCrawler):
                 resp.raise_for_status()
                 item = resp.json()
             except requests.RequestException as exc:
-                raise NetworkOrBlockedError(f"Không thể kết nối MockStore (:5001): {exc}") from exc
+                raise NetworkOrBlockedError(f"Không thể kết nối MockStore: {exc}") from exc
 
         sale_qty = item.get("sale_quantity")
         sale_sold = item.get("sale_sold")
