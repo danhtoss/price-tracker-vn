@@ -27,7 +27,9 @@ class Config:
 
     _raw_db = (os.getenv("DATABASE_URL") or os.getenv("POSTGRES_URL") or _default_db).strip()
     if _raw_db.startswith("postgres://"):
-        _raw_db = _raw_db.replace("postgres://", "postgresql://", 1)
+        _raw_db = _raw_db.replace("postgres://", "postgresql+psycopg2://", 1)
+    elif _raw_db.startswith("postgresql://"):
+        _raw_db = _raw_db.replace("postgresql://", "postgresql+psycopg2://", 1)
     elif _raw_db.startswith("sqlite:///") and _raw_db != "sqlite:///:memory:":
         _db_rel = _raw_db.replace("sqlite:///", "", 1)
         if not Path(_db_rel).is_absolute():
