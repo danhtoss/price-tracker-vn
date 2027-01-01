@@ -192,6 +192,9 @@ def recommend_for_product(target: Product, limit: int = 4) -> list[dict]:
         p_cat = p.category or infer_category_and_brand(p.name)[0]
         p_brand = p.brand or infer_category_and_brand(p.name)[1]
 
+        if target_cat and p_cat != target_cat:
+            continue
+
         if target_cat and p_cat and target_cat == p_cat:
             score += 30
             reasons.append(f"Cùng danh mục {p_cat}")
@@ -298,6 +301,9 @@ def recommend_for_preferences(
         p_cat = p.category or inferred_cat
         p_brand = p.brand or inferred_brand
 
+        if categories and p_cat not in categories:
+            continue
+
         brand_match = (not target_brand) or bool(
             p_brand and p_brand.lower() == target_brand.lower()
         )
@@ -389,7 +395,26 @@ def build_price_comparison(products: list[Product]) -> list[dict]:
     # Nếu có sản phẩm thật khớp tìm kiếm nhưng tên khác nhau giữa các sàn, tạo 1 nhóm so sánh riêng cho sàn thật ở đầu
     real_comparison: list[dict] = []
     if real_products and not any(g["has_real"] for g in multi_platform_groups):
-        displayed_real = sorted(real_products, key=lambda x: x.current_price)[:10]
+        sorted_real = sorted(real_products, key=lambda x: x.current_price)
+        chosen_real: list[Product] = []
+        chosen_ids: set[int] = set()
+        seen_platforms: set[str] = set()
+        # Ưu tiên lấy ít nhất 1 SP rẻ nhất từ MỖI nền tảng thật trước khi lấp đầy 10 dòng
+        for p in sorted_real:
+            if p.platform not in seen_platforms:
+                chosen_real.append(p)
+                chosen_ids.add(id(p))
+                seen_platforms.add(p.platform)
+                if len(chosen_real) >= 10:
+                    break
+        if len(chosen_real) < 10:
+            for p in sorted_real:
+                if id(p) not in chosen_ids:
+                    chosen_real.append(p)
+                    chosen_ids.add(id(p))
+                    if len(chosen_real) >= 10:
+                        break
+        displayed_real = sorted(chosen_real, key=lambda x: x.current_price)
         min_p = displayed_real[0].current_price
         max_p = displayed_real[-1].current_price
         real_comparison.append(

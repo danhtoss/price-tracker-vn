@@ -107,6 +107,8 @@ def _search_tiki(query: str, limit: int = 5, category: str = "") -> list[Product
             url_path = item.get("url_path") or ""
             if not name or price <= 0 or not url_path:
                 continue
+            if not matches_vi_query(f"{name} {url_path}", query):
+                continue
             if not _is_valid_result(name, price, target_cat, query=query):
                 continue
             sold_raw = item.get("quantity_sold")
@@ -207,6 +209,8 @@ def _search_fptshop(query: str, limit: int = 5) -> list[ProductData]:
                 price = float(item.get("currentPrice") or item.get("price") or 0)
                 if not name or not slug or price <= 0:
                     continue
+                if not matches_vi_query(f"{name} {slug}", query):
+                    continue
                 if not _is_valid_result(name, price, target_cat, query=query):
                     continue
                 orig_raw = float(item.get("originalPrice") or 0)
@@ -265,95 +269,125 @@ def _search_fptshop(query: str, limit: int = 5) -> list[ProductData]:
     return _crawl_urls_parallel(urls, limit=limit)
 
 
-def _search_tgdd(query: str, limit: int = 5) -> list[ProductData]:
-    target_cat = _resolve_target_category(query)
-    tokens = [t for t in normalize_vi(query).split() if len(t) >= 2]
+def _fetch_mwg_cards(
+    base_origin: str,
+    platform_name: str,
+    query: str,
+    target_cat: str,
+    tokens: list[str],
+    limit: int,
+) -> tuple[list[ProductData], list[str]]:
     pool_size = max(limit * 2, 10)
     urls: list[str] = []
     grouped_anchors: dict[str, list] = {}
     pattern = re.compile(r"^/(dtdd|laptop|may-tinh-bang|tai-nghe|dong-ho-thong-minh|tivi)/[a-z0-9-]+$")
     price_re = re.compile(r"(\d{1,3}(?:[.,]\d{3})+)\s*[đ₫]")
     sold_re = re.compile(r"Đã\s*bán\s*([\d.,]+\s*(?:tr|k)?)", re.IGNORECASE)
-    try:
-        resp = requests.get(
-            "https://www.thegioididong.com/tim-kiem",
-            params={"key": query},
-            headers=_HEADERS,
-            timeout=8,
-        )
-        if resp.status_code != 200:
-            return []
-        soup = BeautifulSoup(resp.text, "lxml")
-        for a in soup.find_all("a", href=True):
-            href = a["href"].split("?")[0]
-            if not pattern.match(href):
-                continue
-            grouped_anchors.setdefault(href, []).append(a)
-            candidate = href + " " + a.get_text(" ", strip=True)
-            if matches_vi_query(candidate, query) or _matches_query_slug(candidate, tokens):
-                full = f"https://www.thegioididong.com{href}"
-                if full not in urls and len(urls) < pool_size:
-                    urls.append(full)
+    resp = requests.get(
+        f"{base_origin}/tim-kiem",
+        params={"key": query},
+        headers=_HEADERS,
+        timeout=8,
+    )
+    if resp.status_code != 200:
+        return [], []
+    soup = BeautifulSoup(resp.text, "lxml")
+    for a in soup.find_all("a", href=True):
+        href = a["href"].split("?")[0]
+        if not pattern.match(href):
+            continue
+        grouped_anchors.setdefault(href, []).append(a)
+        candidate = href + " " + a.get_text(" ", strip=True)
+        if matches_vi_query(candidate, query) or _matches_query_slug(candidate, tokens):
+            full = f"{base_origin}{href}"
+            if full not in urls and len(urls) < pool_size:
+                urls.append(full)
 
-        # Parse trực tiếp thẻ sản phẩm từ HTML kết quả tìm kiếm (1 request thay vì crawl từng trang)
-        direct_cards: list[ProductData] = []
-        for href, anchors in grouped_anchors.items():
-            name = ""
-            image_url = None
-            orig_price = None
-            price = 0.0
-            sold_count = None
-            for a in anchors:
-                if not name and a.get("title"):
-                    name = a["title"].strip()
-                for img in a.find_all("img"):
-                    alt = (img.get("alt") or "").strip()
-                    if alt:
-                        if not name:
-                            name = alt
-                        if not image_url:
-                            image_url = img.get("data-src") or img.get("src")
-                del_tag = a.find("del")
-                if del_tag and orig_price is None:
-                    parsed_orig = BaseCrawler.parse_vnd_price(del_tag.get_text(" ", strip=True))
-                    if parsed_orig > 0:
-                        orig_price = parsed_orig
-                a_text = a.get_text(" ", strip=True)
-                if sold_count is None:
-                    m_sold = sold_re.search(a_text)
-                    if m_sold:
-                        sold_count = BaseCrawler.parse_sold_count(m_sold.group(1))
-                if price <= 0 and not del_tag:
-                    m_price = price_re.search(a_text)
-                    if m_price:
-                        parsed_price = BaseCrawler.parse_vnd_price(m_price.group(0))
-                        if parsed_price > 0:
-                            price = parsed_price
-            if not name or price <= 0:
-                continue
-            if not (matches_vi_query(f"{href} {name}", query) or _matches_query_slug(f"{href} {name}", tokens)):
-                continue
-            if not _is_valid_result(name, price, target_cat, query=query):
-                continue
-            direct_cards.append(
-                ProductData(
-                    name=name,
-                    price=price,
-                    image_url=image_url,
-                    platform="Thế Giới Di Động",
-                    url=f"https://www.thegioididong.com{href}",
-                    category=target_cat or None,
-                    original_price=orig_price if orig_price and orig_price > price else None,
-                    sold_count=sold_count,
-                )
+    # Parse trực tiếp thẻ sản phẩm từ HTML kết quả tìm kiếm (1 request thay vì crawl từng trang)
+    direct_cards: list[ProductData] = []
+    for href, anchors in grouped_anchors.items():
+        name = ""
+        image_url = None
+        orig_price = None
+        price = 0.0
+        sold_count = None
+        for a in anchors:
+            if not name and a.get("title"):
+                name = a["title"].strip()
+            for img in a.find_all("img"):
+                alt = (img.get("alt") or "").strip()
+                if alt:
+                    if not name:
+                        name = alt
+                    if not image_url:
+                        image_url = img.get("data-src") or img.get("src")
+            del_tag = a.find("del")
+            if del_tag and orig_price is None:
+                parsed_orig = BaseCrawler.parse_vnd_price(del_tag.get_text(" ", strip=True))
+                if parsed_orig > 0:
+                    orig_price = parsed_orig
+            a_text = a.get_text(" ", strip=True)
+            if sold_count is None:
+                m_sold = sold_re.search(a_text)
+                if m_sold:
+                    sold_count = BaseCrawler.parse_sold_count(m_sold.group(1))
+            if price <= 0 and not del_tag:
+                m_price = price_re.search(a_text)
+                if m_price:
+                    parsed_price = BaseCrawler.parse_vnd_price(m_price.group(0))
+                    if parsed_price > 0:
+                        price = parsed_price
+        if not name or price <= 0:
+            continue
+        if not (matches_vi_query(f"{href} {name}", query) or _matches_query_slug(f"{href} {name}", tokens)):
+            continue
+        if not _is_valid_result(name, price, target_cat, query=query):
+            continue
+        direct_cards.append(
+            ProductData(
+                name=name,
+                price=price,
+                image_url=image_url,
+                platform=platform_name,
+                url=f"{base_origin}{href}",
+                category=target_cat or None,
+                original_price=orig_price if orig_price and orig_price > price else None,
+                sold_count=sold_count,
             )
-        if direct_cards:
-            direct_cards = _filter_price_outliers(direct_cards)
-            direct_cards.sort(key=lambda x: x.price)
-            return direct_cards[:limit]
-    except Exception as exc:
-        logger.debug("Live search TGDĐ lỗi: %s", exc)
-    return _crawl_urls_parallel(urls, limit=limit)
+        )
+    if direct_cards:
+        direct_cards = _filter_price_outliers(direct_cards)
+        direct_cards.sort(key=lambda x: x.price)
+        return direct_cards[:limit], urls
+    return [], urls
+
+
+def _search_tgdd(query: str, limit: int = 5) -> list[ProductData]:
+    target_cat = _resolve_target_category(query)
+    tokens = [t for t in normalize_vi(query).split() if len(t) >= 2]
+    # Tivi nằm trên Điện Máy Xanh (cùng hệ thống MWG với TGDĐ)
+    if target_cat == "Tivi":
+        sources = (
+            ("https://www.dienmayxanh.com", "Điện Máy Xanh"),
+            ("https://www.thegioididong.com", "Thế Giới Di Động"),
+        )
+    else:
+        sources = (
+            ("https://www.thegioididong.com", "Thế Giới Di Động"),
+            ("https://www.dienmayxanh.com", "Điện Máy Xanh"),
+        )
+
+    fallback_urls: list[str] = []
+    for base_origin, platform_name in sources:
+        try:
+            cards, urls = _fetch_mwg_cards(base_origin, platform_name, query, target_cat, tokens, limit)
+            if cards:
+                return cards
+            if not fallback_urls and urls:
+                fallback_urls = urls
+        except Exception as exc:
+            logger.debug("Live search %s lỗi: %s", platform_name, exc)
+    return _crawl_urls_parallel(fallback_urls, limit=limit)
 
 
 def live_search_with_report(

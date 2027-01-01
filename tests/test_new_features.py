@@ -1018,3 +1018,88 @@ def test_tv_search_blocks_remotes_and_filters_price_outliers(client, monkeypatch
     assert "Sony Google Tivi K S30" in html
     assert "Điều khiển tivi Sony RMF-TX520P" not in html
     assert "So sánh giá trên mọi nền tảng" in html
+
+
+def test_strict_category_recs_tiki_brand_filter_and_multi_platform_comparison(client, monkeypatch):
+    from app.services import live_search_service
+    from app.services.recommendation_service import (
+        build_price_comparison,
+        recommend_for_preferences,
+        recommend_for_product,
+    )
+
+    # 1. Tìm "tivi sony" KHÔNG được gợi ý tai nghe chống ồn Sony (khác danh mục)
+    sony_tv = Product(
+        url="https://tiki.vn/google-tivi-sony-32.html",
+        name="Google Tivi Sony 2K 32 inch KD-32W830K",
+        platform="Tiki",
+        category="Tivi",
+        brand="Sony",
+        current_price=7054000.0,
+    )
+    sony_headphone = Product(
+        url="https://cellphones.com.vn/sony-wh-1000xm5.html",
+        name="Tai nghe chống ồn Sony WH-1000XM5",
+        platform="CellphoneS",
+        category="Tai nghe",
+        brand="Sony",
+        current_price=6990000.0,
+    )
+    db_session.add_all([sony_tv, sony_headphone])
+    db_session.commit()
+
+    assert recommend_for_preferences(keyword="tivi sony", limit=4, exclude_ids={sony_tv.id}) == []
+    assert recommend_for_product(sony_tv, limit=4) == []
+
+    # 2. _search_tiki("tivi sony") loại bỏ TV hãng khác (Hisense/Coocaa) TRƯỚC khi lấy top rẻ nhất
+    class _FakeTikiMixedBrands:
+        status_code = 200
+
+        def json(self):
+            return {
+                "data": [
+                    {"name": "Smart Tivi Hisense 43 inch", "price": 6344000, "url_path": "hisense-p1.html"},
+                    {"name": "Google Tivi Coocaa 55 inch", "price": 7108000, "url_path": "coocaa-p2.html"},
+                    {"name": "Google Tivi Sony 4K 43 inch K-43S30", "price": 12151000, "url_path": "sony-43-p3.html"},
+                    {"name": "Google Tivi Sony 4K 55 inch K-55S30", "price": 14366000, "url_path": "sony-55-p4.html"},
+                ]
+            }
+
+    monkeypatch.setattr(live_search_service.requests, "get", lambda *a, **kw: _FakeTikiMixedBrands())
+    sony_items = live_search_service._search_tiki("tivi sony", limit=2)
+    assert [x.name for x in sony_items] == [
+        "Google Tivi Sony 4K 43 inch K-43S30",
+        "Google Tivi Sony 4K 55 inch K-55S30",
+    ]
+
+    # 3. build_price_comparison đảm bảo hiện ít nhất 1 SP rẻ nhất từ MỖI nền tảng thật trong top 10
+    many_tiki = [
+        Product(
+            url=f"https://tiki.vn/tv-sony-{i}.html",
+            name=f"Tivi Sony Tiki Model {i}",
+            platform="Tiki",
+            category="Tivi",
+            brand="Sony",
+            current_price=10_000_000.0 + i * 100_000.0,
+        )
+        for i in range(10)
+    ]
+    fpt_tv = Product(
+        url="https://fptshop.com.vn/tivi/sony-k-s30",
+        name="Sony Google Tivi K S30",
+        platform="FPT Shop",
+        category="Tivi",
+        brand="Sony",
+        current_price=20_990_000.0,
+    )
+    dmx_tv = Product(
+        url="https://www.dienmayxanh.com/tivi/sony-k-55s25vm2",
+        name="Google Tivi Sony 4K 55 inch K-55S25VM2",
+        platform="Điện Máy Xanh",
+        category="Tivi",
+        brand="Sony",
+        current_price=18_500_000.0,
+    )
+    groups = build_price_comparison(many_tiki + [fpt_tv, dmx_tv])
+    assert len(groups[0]["offers"]) == 10
+    assert {o.platform for o in groups[0]["offers"]} == {"Tiki", "FPT Shop", "Điện Máy Xanh"}
